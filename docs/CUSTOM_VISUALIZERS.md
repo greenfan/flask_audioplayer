@@ -55,9 +55,10 @@ export const myViz = {
 
 | id | label |
 |----|-------|
+| `radial` | radial |
+| `diamond-radial` | diamond |
 | `spectrum-bars` | bars |
 | `waveform` | wave |
-| `diamond-radial` | diamond |
 | `mirror-bars` | mirror |
 | `peak-meters` | peaks |
 

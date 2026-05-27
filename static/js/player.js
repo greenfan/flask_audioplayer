@@ -19,11 +19,19 @@
   const crumbEl = document.getElementById("crumb");
   const navTabs = document.querySelectorAll(".nav-tab");
   const defaultCountEl = document.getElementById("default-count");
+  const addDefaultBtn = document.getElementById("add-default");
+  const addMenuBtn = document.getElementById("add-menu-btn");
+  const playlistMenu = document.getElementById("playlist-menu");
+  const trackPlaylistMenu = document.createElement("ul");
+  trackPlaylistMenu.id = "track-playlist-menu";
+  trackPlaylistMenu.className = "playlist-menu playlist-menu-floating hidden";
+  trackPlaylistMenu.setAttribute("role", "menu");
+  trackPlaylistMenu.setAttribute("aria-label", "Playlists");
+  document.body.appendChild(trackPlaylistMenu);
+  let trackMenuAnchor = null;
   const vizCanvas = document.getElementById("viz");
   const vizModeSelect = document.getElementById("viz-mode");
-  const VIZ_LEGACY = { radial: "diamond-radial" };
-  let storedViz = sessionStorage.getItem("vizMode") || "diamond-radial";
-  if (VIZ_LEGACY[storedViz]) storedViz = VIZ_LEGACY[storedViz];
+  let storedViz = sessionStorage.getItem("vizMode") || "radial";
   let webVizStyle = storedViz;
 
   let currentId = null;
@@ -124,6 +132,7 @@
     }
     currentId = id;
     setNowPlaying(t);
+    updatePlaylistButtons();
 
     audio.src = `/api/stream/${id}`;
     if (autoplay) {
@@ -188,10 +197,165 @@
     } catch (_) { /* ignore */ }
   };
 
-  const addToDefault = async (trackId, btn) => {
+  const isDefaultPlaylistView = () => view === "default";
+
+  const isPlayerPlaylistBtn = (btn) => btn === addDefaultBtn || btn === addMenuBtn;
+
+  const flashButtonOk = (btn, okText, restoreText) => {
+    btn.textContent = okText;
+    btn.classList.add("added");
+    setTimeout(() => {
+      btn.textContent = restoreText;
+      btn.classList.remove("added");
+      btn.disabled = isPlayerPlaylistBtn(btn) ? currentId == null : false;
+    }, 900);
+  };
+
+  const updatePlaylistButtons = () => {
+    const hasTrack = currentId != null;
+    if (addDefaultBtn) addDefaultBtn.disabled = !hasTrack;
+    if (addMenuBtn) addMenuBtn.disabled = !hasTrack;
+  };
+
+  const addToPlaylist = async (name, trackId, btn, restoreText) => {
+    if (trackId == null || !btn) return false;
     btn.disabled = true;
     try {
-      const res = await fetch("/api/playlists/DEFAULT/add", {
+      const res = await fetch(`/api/playlists/${encodeURIComponent(name)}/add`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track_id: trackId }),
+      });
+      if (!res.ok) {
+        btn.disabled = isPlayerPlaylistBtn(btn) ? currentId == null : false;
+        return false;
+      }
+      flashButtonOk(btn, "✓", restoreText);
+      if (name === "DEFAULT") refreshDefaultCount();
+      return true;
+    } catch (_) {
+      btn.disabled = isPlayerPlaylistBtn(btn) ? currentId == null : false;
+      return false;
+    }
+  };
+
+  const addToDefault = async (trackId, btn) => {
+    await addToPlaylist("DEFAULT", trackId, btn, "+");
+  };
+
+  const closePlayerPlaylistMenu = () => {
+    if (!playlistMenu || !addMenuBtn) return;
+    playlistMenu.classList.add("hidden");
+    addMenuBtn.setAttribute("aria-expanded", "false");
+  };
+
+  const closeTrackPlaylistMenu = () => {
+    trackPlaylistMenu.classList.add("hidden");
+    if (trackMenuAnchor) {
+      trackMenuAnchor.setAttribute("aria-expanded", "false");
+      trackMenuAnchor = null;
+    }
+  };
+
+  const closeAllPlaylistMenus = () => {
+    closePlayerPlaylistMenu();
+    closeTrackPlaylistMenu();
+  };
+
+  const positionFloatingMenu = (menuEl, anchorEl) => {
+    const r = anchorEl.getBoundingClientRect();
+    menuEl.style.top = `${r.bottom + 4}px`;
+    menuEl.style.left = `${Math.max(8, r.right - menuEl.offsetWidth)}px`;
+  };
+
+  const fillPlaylistMenu = async (menuEl, trackId, triggerBtn) => {
+    menuEl.innerHTML = '<li class="playlist-menu-muted" role="none">loading…</li>';
+    try {
+      const res = await fetch("/api/playlists");
+      if (!res.ok) throw new Error("load failed");
+      const data = await res.json();
+      const playlists = (data.playlists || []).filter((pl) => pl.name !== "DEFAULT");
+
+      menuEl.innerHTML = "";
+      if (!playlists.length) {
+        const empty = document.createElement("li");
+        empty.className = "playlist-menu-muted";
+        empty.textContent = "no saved playlists";
+        menuEl.appendChild(empty);
+      } else {
+        playlists.forEach((pl) => {
+          const li = document.createElement("li");
+          li.role = "menuitem";
+          li.textContent = `${pl.name} (${pl.count})`;
+          li.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            closeAllPlaylistMenus();
+            const ok = await addToPlaylist(pl.name, trackId, triggerBtn, "++");
+            if (!ok && isPlayerPlaylistBtn(triggerBtn)) triggerBtn.disabled = currentId == null;
+          });
+          menuEl.appendChild(li);
+        });
+      }
+
+      const createLi = document.createElement("li");
+      createLi.className = "playlist-menu-create";
+      createLi.role = "menuitem";
+      createLi.textContent = "Create new playlist…";
+      createLi.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        closeAllPlaylistMenus();
+        const raw = prompt("Playlist name (letters, numbers, _ -):");
+        if (!raw || !raw.trim()) return;
+        try {
+          const res = await fetch("/api/playlists", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: raw.trim() }),
+          });
+          if (!res.ok) return;
+          const created = await res.json();
+          await addToPlaylist(created.name, trackId, triggerBtn, "++");
+        } catch (_) { /* ignore */ }
+      });
+      menuEl.appendChild(createLi);
+    } catch (_) {
+      menuEl.innerHTML = '<li class="playlist-menu-muted" role="none">load error</li>';
+    }
+  };
+
+  const openPlayerPlaylistMenu = async () => {
+    if (!playlistMenu || currentId == null) return;
+    closeTrackPlaylistMenu();
+    playlistMenu.classList.remove("hidden");
+    addMenuBtn.setAttribute("aria-expanded", "true");
+    await fillPlaylistMenu(playlistMenu, currentId, addMenuBtn);
+  };
+
+  const openTrackPlaylistMenu = async (anchorBtn, trackId) => {
+    if (!trackPlaylistMenu || trackId == null) return;
+    if (!trackPlaylistMenu.classList.contains("hidden") && trackMenuAnchor === anchorBtn) {
+      closeTrackPlaylistMenu();
+      return;
+    }
+    closePlayerPlaylistMenu();
+    trackMenuAnchor = anchorBtn;
+    trackPlaylistMenu.classList.remove("hidden");
+    anchorBtn.setAttribute("aria-expanded", "true");
+    positionFloatingMenu(trackPlaylistMenu, anchorBtn);
+    await fillPlaylistMenu(trackPlaylistMenu, trackId, anchorBtn);
+    positionFloatingMenu(trackPlaylistMenu, anchorBtn);
+  };
+
+  const togglePlayerPlaylistMenu = () => {
+    if (!playlistMenu) return;
+    if (playlistMenu.classList.contains("hidden")) openPlayerPlaylistMenu();
+    else closePlayerPlaylistMenu();
+  };
+
+  const removeFromDefault = async (trackId, btn) => {
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/playlists/DEFAULT/remove", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ track_id: trackId }),
@@ -200,17 +364,19 @@
       btn.textContent = "✓";
       btn.classList.add("added");
       setTimeout(() => {
-        btn.textContent = "+";
+        btn.textContent = "-";
         btn.classList.remove("added");
         btn.disabled = false;
       }, 900);
       refreshDefaultCount();
+      if (isDefaultPlaylistView()) loadBrowse();
     } catch (_) {
       btn.disabled = false;
     }
   };
 
   const renderTracks = (items, totalLabel) => {
+    closeTrackPlaylistMenu();
     listEl.innerHTML = "";
     items.forEach((t) => {
       const li = document.createElement("li");
@@ -222,17 +388,42 @@
       main.className = "track-main";
       main.innerHTML = `<span class="idx">${String(t.id).padStart(5, "0")}</span><span class="label">${escapeHtml(t.title)}${sub ? " — " + escapeHtml(sub) : ""}</span>`;
       main.addEventListener("click", () => loadTrack(t.id));
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "track-add-btn";
-      addBtn.title = "Add to DEFAULT";
-      addBtn.textContent = "+";
-      addBtn.addEventListener("click", (e) => {
+      const actionBtn = document.createElement("button");
+      actionBtn.type = "button";
+      actionBtn.className = "track-add-btn";
+      if (isDefaultPlaylistView()) {
+        actionBtn.title = "Remove from DEFAULT";
+        actionBtn.textContent = "-";
+        actionBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          removeFromDefault(t.id, actionBtn);
+        });
+      } else {
+        actionBtn.title = "Add to DEFAULT";
+        actionBtn.textContent = "+";
+        actionBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          addToDefault(t.id, actionBtn);
+        });
+      }
+      const menuBtn = document.createElement("button");
+      menuBtn.type = "button";
+      menuBtn.className = "track-add-btn track-menu-btn";
+      menuBtn.title = "Add to another playlist";
+      menuBtn.textContent = "++";
+      menuBtn.setAttribute("aria-haspopup", "true");
+      menuBtn.setAttribute("aria-expanded", "false");
+      menuBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        addToDefault(t.id, addBtn);
+        openTrackPlaylistMenu(menuBtn, t.id);
       });
+
+      const actions = document.createElement("div");
+      actions.className = "track-actions";
+      actions.appendChild(actionBtn);
+      actions.appendChild(menuBtn);
       li.appendChild(main);
-      li.appendChild(addBtn);
+      li.appendChild(actions);
       listEl.appendChild(li);
     });
     pageInfo.textContent = totalLabel;
@@ -253,10 +444,7 @@
       else params.set("artist", drill.name);
       return `/api/browse/tracks?${params}`;
     }
-    if (q || view === "all") {
-      if (q) return `/api/playlist?${params}`;
-      return `/api/playlist?${params}`;
-    }
+    if (q || view === "all") return `/api/playlist?${params}`;
     return null;
   };
 
@@ -268,7 +456,6 @@
         offset: String(listOffset),
         limit: String(pageSize),
       });
-      const q = searchInput.value.trim();
       if (q) params.set("q", q);
       const res = await fetch(`/api/playlists/DEFAULT?${params}`);
       if (!res.ok) {
@@ -411,7 +598,33 @@
     tab.addEventListener("click", () => setView(tab.dataset.view));
   });
 
+  if (addDefaultBtn) {
+    addDefaultBtn.addEventListener("click", () => {
+      if (currentId == null) return;
+      addToDefault(currentId, addDefaultBtn);
+    });
+  }
+
+  if (addMenuBtn) {
+    addMenuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (currentId == null) return;
+      togglePlayerPlaylistMenu();
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    if (e.target.closest(".playlist-menu-wrap")) return;
+    if (e.target.closest(".track-menu-btn") || e.target.closest("#track-playlist-menu")) return;
+    closeAllPlaylistMenus();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllPlaylistMenus();
+  });
+
   if (vizModeSelect) {
+    if (window.VizRegistry) VizRegistry.populateSelect(vizModeSelect);
     vizModeSelect.value = webVizStyle;
     vizModeSelect.addEventListener("change", () => {
       webVizStyle = vizModeSelect.value;
@@ -421,14 +634,15 @@
 
   let audioCtx, analyser, source, vizAnim;
   const vizCtx = vizCanvas.getContext("2d");
+  const VIZ_HEIGHT = 86;
   let vizLogicalW = 640;
-  let vizLogicalH = 72;
+  let vizLogicalH = VIZ_HEIGHT;
 
   const resizeViz = () => {
     const rect = vizCanvas.parentElement.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     vizLogicalW = Math.floor(rect.width) || 640;
-    vizLogicalH = 72;
+    vizLogicalH = VIZ_HEIGHT;
     vizCanvas.width = Math.max(1, Math.floor(vizLogicalW * dpr));
     vizCanvas.height = Math.max(1, Math.floor(vizLogicalH * dpr));
     vizCanvas.style.width = `${vizLogicalW}px`;
@@ -452,6 +666,8 @@
     analyser.connect(audioCtx.destination);
   };
 
+  // --- Visualizer: palette & color helpers ---
+
   const VIZ_COLOR = {
     blue: { r: 42, g: 107, b: 255 },
     green: { r: 42, g: 212, b: 122 },
@@ -459,12 +675,14 @@
   };
 
   const lerp = (a, b, t) => a + (b - a) * t;
+
   const lerpRgb = (c0, c1, t) => ({
     r: Math.round(lerp(c0.r, c1.r, t)),
     g: Math.round(lerp(c0.g, c1.g, t)),
     b: Math.round(lerp(c0.b, c1.b, t)),
   });
-  const rgbCss = (c) => `rgb(${c.r},${c.g},${c.b})`;
+
+  // --- Visualizer: geometry & spectrum sampling ---
 
   const diamondEdgeRadius = (angle, rx, ry) => {
     const c = Math.abs(Math.cos(angle));
@@ -473,70 +691,250 @@
     return denom > 0 ? 1 / denom : Math.min(rx, ry);
   };
 
-  const clipDiamond = (ctx, cx, cy, rx, ry) => {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - ry);
-    ctx.lineTo(cx + rx, cy);
-    ctx.lineTo(cx, cy + ry);
-    ctx.lineTo(cx - rx, cy);
-    ctx.closePath();
-    ctx.clip();
+  // One pass per frame: peak, bass, and overall level for tilt / compression.
+  const analyzeSpectrum = (buf) => {
+    const n = buf.length;
+    let peak = 0;
+    let sum = 0;
+    let bassSum = 0;
+    let bassN = 0;
+
+    const bassEnd = Math.max(2, Math.floor(n * 0.18));
+
+    for (let k = 0; k < n; k++) {
+      const v = buf[k];
+      sum += v;
+      if (v > peak) peak = v;
+      if (k < bassEnd) {
+        bassSum += v;
+        bassN++;
+      }
+    }
+
+    return {
+      peak,
+      energy: sum / (n * 255),
+      bass: bassN ? bassSum / (bassN * 255) : 0,
+    };
   };
 
-  const strokeDiamondOutline = (ctx, cx, cy, rx, ry, alpha) => {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - ry);
-    ctx.lineTo(cx + rx, cy);
-    ctx.lineTo(cx, cy + ry);
-    ctx.lineTo(cx - rx, cy);
-    ctx.closePath();
-    ctx.strokeStyle = `rgba(120, 200, 255, ${alpha})`;
-    ctx.lineWidth = 1;
-    ctx.stroke();
+  // Map bar index → log-spaced FFT bin; boost and compress so treble lights up.
+  const spectrumAtBar = (buf, i, bars, spec) => {
+    const t = i / Math.max(1, bars - 1);
+    const last = buf.length - 1;
+
+    // Slightly <1 spreads more bars across upper bins (was pow(t, 1.28) → bass-heavy).
+    const binT = Math.pow(t, 0.82);
+    const idx = Math.min(last, Math.floor(binT * last));
+
+    // Wider neighborhood in treble — single weak bins rarely trigger alone.
+    const wing = t > 0.45 ? 3 : t > 0.2 ? 2 : 1;
+    let raw = 0;
+
+    for (let d = -wing; d <= wing; d++) {
+      const k = Math.min(last, Math.max(0, idx + d));
+      if (buf[k] > raw) raw = buf[k];
+    }
+
+    let v = raw / 255;
+
+    // Tilt: highs gain more when the frame is bass-heavy.
+    const trebleGain = 1 + t * t * 2.1 + spec.bass * t * 0.65;
+    v *= trebleGain;
+
+    // Soft-knee vs frame peak so one loud bass bin does not mute the ring.
+    const norm = Math.max(spec.peak / 255, 0.12);
+    v = Math.pow(v / norm, 0.68);
+
+    // Gentle floor from overall energy keeps the ring alive on quiet passages.
+    return Math.min(1, v * 0.94 + spec.energy * 0.08);
   };
 
-  const drawDiamondRadial = (ctx, analyser, w, h, buf) => {
+
+  // --- Visualizer: radial fan (shared by radial + diamond-radial) ---
+
+  // Whole display rotated 90° CCW (subtract π/2 from bar angles; 0° = left).
+  const RADIAL_ANGLE_OFFSET = -Math.PI;
+
+  const drawRadialFan = (ctx, w, h, buf, opts) => {
     const cx = w / 2;
     const cy = h / 2;
-    const rx = w * 0.46;
-    const ry = h * 0.9;
-    const bars = 96;
-    const inner = 3;
-    const t = performance.now() * 0.00032;
-    const fade = (Math.sin(t) + 1) * 0.5;
-    let energy = 0;
-    for (let i = 0; i < buf.length; i += 4) energy += buf[i];
-    energy = energy / ((buf.length / 4) * 255);
+    const baseR = Math.min(w * 0.5, h * 0.92);
 
-    ctx.save();
-    clipDiamond(ctx, cx, cy, rx, ry);
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
+    const bars = opts.bars || 120;
+    const inner = 2;
+    const wrap = opts.wrapFactor || 1;
+    const step = (Math.PI * 2 * wrap) / bars;
+    const gap = opts.gap != null ? opts.gap : 0.1;
+
+    const spec = analyzeSpectrum(buf);
+    const energy = spec.energy;
+
+    const bassWidth =
+      opts.dynamicBassWidth != null ? opts.dynamicBassWidth : 0.28;
 
     for (let i = 0; i < bars; i++) {
-      const idx = Math.floor((i / bars) * (buf.length - 1));
-      const v = buf[idx] / 255;
-      const angle = (i / bars) * Math.PI * 2 - Math.PI / 2;
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-      const maxR = diamondEdgeRadius(angle, rx, ry);
-      const outer = inner + v * (maxR - inner) * (0.88 + energy * 0.12);
-      const hueT = (i / bars + t * 0.04) % 1;
-      const vibrant = lerpRgb(
-        lerpRgb(VIZ_COLOR.blue, VIZ_COLOR.green, hueT),
-        VIZ_COLOR.white,
-        fade
-      );
-      ctx.strokeStyle = rgbCss(vibrant);
-      ctx.lineWidth = Math.max(1.1, (w / bars) * 0.9);
+      const v = spectrumAtBar(buf, i, bars, spec);
+      const angle = i * step + RADIAL_ANGLE_OFFSET;
+
+      const maxR = opts.maxRadiusAt
+        ? opts.maxRadiusAt(angle, baseR, energy)
+        : baseR;
+
+      const lenScale =
+        opts.barLengthScale != null ? opts.barLengthScale : 0.9 + energy * 0.1;
+
+      const outer = inner + v * (maxR - inner) * lenScale;
+      const a0 = angle - step / 2;
+
+      // Widen wedges when bass is active; low-index bars expand a bit more when hot.
+      const t = i / Math.max(1, bars - 1);
+      const lowHot = t < 0.35 ? v * 0.22 : 0;
+      const spread = (1 - gap) * (1 + spec.bass * bassWidth + lowHot);
+
+      const a1 = a0 + step * spread;
+      const tipAngle = (a0 + a1) / 2;
+
       ctx.beginPath();
-      ctx.moveTo(cx + cos * inner, cy + sin * inner);
-      ctx.lineTo(cx + cos * outer, cy + sin * outer);
-      ctx.stroke();
+      ctx.moveTo(cx + Math.cos(a0) * inner, cy + Math.sin(a0) * inner);
+      ctx.arc(cx, cy, outer, a0, a1);
+      ctx.arc(cx, cy, inner, a1, a0, true);
+      ctx.closePath();
+
+      if (opts.colorAt) {
+        const c = opts.colorAt(i, bars, v, energy);
+
+        if (opts.sleekTips && c && typeof c === "object") {
+          const tipX = cx + Math.cos(tipAngle) * outer;
+          const tipY = cy + Math.sin(tipAngle) * outer;
+          const g = ctx.createRadialGradient(cx, cy, inner, tipX, tipY, outer);
+
+          g.addColorStop(0, `rgba(${c.r},${c.g},${c.b},${c.a * 0.5})`);
+          g.addColorStop(0.7, `rgba(${c.r},${c.g},${c.b},${c.a * 0.9})`);
+          g.addColorStop(
+            1,
+            `rgba(${Math.min(255, c.r + 32)},${Math.min(255, c.g + 28)},${Math.min(255, c.b + 24)},${Math.min(1, c.a * 1.08)})`
+          );
+          ctx.fillStyle = g;
+        } else {
+          ctx.fillStyle =
+            typeof c === "string" ? c : `rgba(${c.r},${c.g},${c.b},${c.a})`;
+        }
+      } else {
+        const g = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
+        const a = 0.4 + v * 0.55;
+
+        g.addColorStop(0, `rgba(26, 61, 52, ${a * 0.45})`);
+        g.addColorStop(0.55, `rgba(42, 95, 82, ${a * 0.75})`);
+        g.addColorStop(1, `rgba(61, 143, 122, ${Math.min(1, a)})`);
+        ctx.fillStyle = g;
+      }
+
+      ctx.fill();
+
+      if (opts.sleekTips && outer > inner + 1) {
+        const c = opts.colorAt(i, bars, v, energy);
+        const tipA = typeof c === "object" ? c.a : 0.55 + v * 0.35;
+        const tr = typeof c === "object" ? Math.min(255, c.r + 40) : 220;
+        const tg = typeof c === "object" ? Math.min(255, c.g + 36) : 248;
+        const tb = typeof c === "object" ? Math.min(255, c.b + 32) : 255;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, outer, a0, a1);
+        ctx.strokeStyle = `rgba(${tr},${tg},${tb},${tipA * 0.72})`;
+        ctx.lineWidth = 1.25;
+        ctx.lineCap = "round";
+        ctx.stroke();
+
+        const tx = cx + Math.cos(tipAngle) * outer;
+        const ty = cy + Math.sin(tipAngle) * outer;
+
+        ctx.beginPath();
+        ctx.arc(tx, ty, 1.15, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${tr},${tg},${tb},${Math.min(1, tipA * 0.95)})`;
+        ctx.fill();
+      }
     }
-    ctx.restore();
-    strokeDiamondOutline(ctx, cx, cy, rx, ry, 0.12 + fade * 0.08);
   };
+
+
+  const drawRadial = (ctx, w, h, buf) => {
+    drawRadialFan(ctx, w, h, buf, { bars: 120 });
+  };
+
+
+  // Ghost mirror: same radial draw flipped over the canvas vertical center (y-axis).
+  const VIZ_MIRROR_ALPHA = 0.42;
+  // Vertical duplicate of the main + y-mirror pair (flip across horizontal midline).
+  const VIZ_VERTICAL_MIRROR_ALPHA = 0.36;
+
+  const drawRadialMirrorOverlay = (ctx, w, h, buf, drawFn) => {
+    ctx.save();
+    ctx.translate(w / 2, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-w / 2, 0);
+    ctx.globalAlpha = VIZ_MIRROR_ALPHA;
+    drawFn(ctx, w, h, buf);
+    ctx.restore();
+  };
+
+  // Primary radial draw plus its horizontal y-axis mirror overlay.
+  const drawRadialUnit = (ctx, w, h, buf, drawFn) => {
+    drawFn(ctx, w, h, buf);
+    drawRadialMirrorOverlay(ctx, w, h, buf, drawFn);
+  };
+
+  const drawRadialVerticalMirrorOverlay = (ctx, w, h, buf, drawFn) => {
+    ctx.save();
+    ctx.translate(0, h / 2);
+    ctx.scale(1, -1);
+    ctx.translate(0, -h / 2);
+    ctx.globalAlpha = VIZ_VERTICAL_MIRROR_ALPHA;
+    drawRadialUnit(ctx, w, h, buf, drawFn);
+    ctx.restore();
+  };
+
+
+  // Diamond outline, full wrap, animated blue/green/white hues.
+
+  const drawDiamondRadial = (ctx, w, h, buf) => {
+    const rx = w * 0.46;
+    const ry = h * 0.9;
+    const t = performance.now() * 0.00032;
+
+    // Slow sin pulse for white highlight mix (not bar release decay).
+    const huePulse = (Math.sin(t) + 1) * 0.5;
+
+    drawRadialFan(ctx, w, h, buf, {
+      bars: 144,
+      wrapFactor: 1.1,
+      gap: 0,
+      barLengthScale: 1,
+      dynamicBassWidth: 0.32,
+      sleekTips: true,
+
+      maxRadiusAt(angle, _baseR, energy) {
+        const edge = diamondEdgeRadius(angle, rx, ry);
+        return edge * (0.98 + energy * 0.02);
+      },
+
+      colorAt(i, bars, v) {
+        const hueT = (i / bars + t * 0.04) % 1;
+
+        const vibrant = lerpRgb(
+          lerpRgb(VIZ_COLOR.blue, VIZ_COLOR.green, hueT),
+          VIZ_COLOR.white,
+          huePulse * (0.35 + v * 0.45)
+        );
+
+        const a = 0.42 + v * 0.58;
+        return { r: vibrant.r, g: vibrant.g, b: vibrant.b, a };
+      },
+    });
+  };
+
+
+  // --- Visualizer: waveform & bar modes ---
 
   const drawWaveform = (ctx, analyser, w, h) => {
     ctx.beginPath();
@@ -558,10 +956,12 @@
     const step = Math.floor(buf.length / bars);
     const gap = 1;
     const bw = (w - bars * gap) / bars;
+
     for (let i = 0; i < bars; i++) {
       const v = buf[i * step] / 255;
       const bh = Math.max(2, v * h * 0.92);
       const x = i * (bw + gap);
+
       if (mode === "mirror-bars") {
         ctx.fillStyle = "#3d8f7a";
         ctx.fillRect(x, h / 2 - bh / 2, bw, bh / 2);
@@ -579,9 +979,11 @@
     }
   };
 
+
   const drawViz = () => {
     const w = vizLogicalW;
     const h = vizLogicalH;
+
     vizCtx.fillStyle = "#08090a";
     vizCtx.fillRect(0, 0, w, h);
 
@@ -593,13 +995,18 @@
     const buf = new Uint8Array(analyser.frequencyBinCount);
     analyser.getByteFrequencyData(buf);
 
-    if (webVizStyle === "diamond-radial") {
-      drawDiamondRadial(vizCtx, analyser, w, h, buf);
+    if (webVizStyle === "radial") {
+      drawRadialUnit(vizCtx, w, h, buf, drawRadial);
+      drawRadialVerticalMirrorOverlay(vizCtx, w, h, buf, drawRadial);
+    } else if (webVizStyle === "diamond-radial") {
+      drawRadialUnit(vizCtx, w, h, buf, drawDiamondRadial);
+      drawRadialVerticalMirrorOverlay(vizCtx, w, h, buf, drawDiamondRadial);
     } else if (webVizStyle === "waveform") {
       drawWaveform(vizCtx, analyser, w, h);
     } else {
       drawBarModes(vizCtx, w, h, buf, webVizStyle);
     }
+
     vizAnim = requestAnimationFrame(drawViz);
   };
 
@@ -624,5 +1031,6 @@
   drawViz();
   fetchStats();
   refreshDefaultCount();
+  updatePlaylistButtons();
   setView("genres");
 })();

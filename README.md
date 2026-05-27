@@ -1,125 +1,58 @@
 # Stealth Web Audio Player
 
-Minimal Flask player for remote browser playback of a large XSPF playlist, with HTML5 canvas visualizers.
+Flask + HTML5 player for a large **XSPF** library on the server. Browse, stream (HTTP Range), canvas visualizers. **Personal playlist: `DEFAULT`** — curated track IDs in `data/playlists/DEFAULT.json` (not the full XSPF).
 
-## Requirements
-
-- Python 3.10+
-- Audio files at paths listed in the playlist (on the server host)
+## Run
 
 ```bash
-make install
-# or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+make install && make dev    # 127.0.0.1:5000, reload
+make prod                   # 0.0.0.0:8888
 ```
 
-## Environments (dev vs prod)
+Copy `config/development.env.example` or `config/production.env.example` → repo-root `.env` (never commit). Scripts merge `.env` + `config/${ENV}.env.example`.
 
-| | **Development** | **Production** |
-|---|-----------------|----------------|
-| Purpose | Local hacking, auto-reload | LAN server (`0.0.0.0:8888`) |
-| `ENV` | `development` | `production` |
-| `DEBUG` | `1` | `0` |
-| Default bind | `127.0.0.1:5000` | `0.0.0.0:8888` |
-| Server | gunicorn `--reload`, 1 worker | gunicorn, no reload, `GUNICORN_WORKERS` (default 2) |
-| Logs | `logs/dev-*.log` | `logs/access.log`, `logs/error.log` |
+| `ENV` | Bind | Server |
+|-------|------|--------|
+| `development` | `127.0.0.1:5000` | gunicorn `--reload` |
+| `production` | `0.0.0.0:8888` | gunicorn, `GUNICORN_WORKERS` |
 
-Copy an example env file and edit locally (never commit `.env`):
+## What loads what
 
-```bash
-cp config/development.env.example .env   # dev machine
-cp config/production.env.example .env    # prod host
-```
+| Source | Role | Change via |
+|--------|------|------------|
+| **XSPF** | Full library index (~16k tracks, paths on disk) | `XSPF_PATH` in `.env` (default in `src/web/app.py`: `urang_cleaned.xspf`) |
+| **`DEFAULT`** | Your saved subset (track IDs only) | Edit `data/playlists/DEFAULT.json`, or UI **+** / **-** / tab **DEFAULT** |
+| **Other saved** | Extra JSON playlists | `data/playlists/<NAME>.json` or **++** menu → create |
 
-Scripts load **`.env` first**, then merge defaults from `config/${ENV}.env.example`.
+Restart after changing `XSPF_PATH` (index loads once at startup). Saved JSON updates live via API.
 
-### Commands
-
-```bash
-make dev       # development: reload on port 5000
-make prod      # production: foreground on 8888
-make restart   # stop prod gunicorn + daemon on 8888
-```
-
-Equivalent:
-
-```bash
-./scripts/run-dev.sh
-./scripts/run-prod.sh          # foreground
-./scripts/run-prod.sh --daemon
-./scripts/restart-prod.sh
-```
-
-Legacy: `./run.sh` → `scripts/run-prod.sh`.
-
-## Environment variables
-
-| Variable | Dev example | Prod example | Description |
-|----------|-------------|--------------|-------------|
-| `ENV` | `development` | `production` | Deployment tier |
-| `DEBUG` | `1` | `0` | Verbose app logging |
-| `HOST` | `127.0.0.1` | `0.0.0.0` | Bind address |
-| `PORT` | `5000` | `8888` | HTTP port |
-| `XSPF_PATH` | (your playlist) | (your playlist) | XSPF file on server |
-| `GUNICORN_WORKERS` | `1` | `2` | Worker processes |
-| `GUNICORN_TIMEOUT` | `120` | `120` | Worker timeout (seconds) |
-| `ACCESS_LOG_FILE` | `logs/dev-access.log` | `logs/access.log` | Gunicorn access log |
-| `ERROR_LOG_FILE` | `logs/dev-error.log` | `logs/error.log` | Gunicorn error log |
-| `LOG_LEVEL` | `debug` | `info` | Gunicorn log level |
-
-Optional: `deploy/gunicorn.conf.py` for `gunicorn -c deploy/gunicorn.conf.py src.web.app:app`.
-
-## Git workflow
-
-```text
-main                          stable releases (merge from develop)
-develop                       integration branch (optional)
-feature/*                     e.g. feature/diamond-radial-visualizer
-```
-
-1. Branch from `develop` (or `main` if no `develop` yet): `git checkout -b feature/my-change`
-2. Commit; open PR into `develop`
-3. Release: merge `develop` → `main`, tag, deploy with `make restart` on the server
-
-Never commit `.env` or secrets. Example files live under `config/*.env.example`.
+**Key env:** `XSPF_PATH`, `HOST`, `PORT`, `ENV`, `DEBUG`, `GUNICORN_*`, log paths — see `config/*.env.example`.
 
 ## UI
 
-| Control | Effect |
-|---------|--------|
-| **viz mode dropdown** | HTML5 Web Audio canvas visualizer (diamond radial default, bars, wave, mirror, peaks) |
-| **DEFAULT tab** | Saved playlist; use **+** on tracks to add |
+| Area | Behavior |
+|------|----------|
+| **Genres / Artists / All** | Drill or paginated list; search filters tracks |
+| **DEFAULT** | Saved playlist; row **-** removes; elsewhere row **+** adds |
+| **+** | Add now-playing → `DEFAULT` |
+| **++** | Add to another playlist or create (`A-Za-z0-9_-`) |
+| **viz** | `radial`, `diamond`, `bars`, `wave`, `mirror`, `peaks` (sessionStorage) |
 
-## API
+![Player UI](Screenshot_00.png)
 
-- `GET /api/stats`, `/api/playlist`, `/api/track/<id>`, `/api/stream/<id>`
-- `GET /api/playlists/DEFAULT`, `POST /api/playlists/DEFAULT/add`
+iOS: Media Session, wake lock, silent keep-alive oscillator — background playback on LAN.
 
-## iOS / iPad background playback
+## API (short)
 
-See previous README section — `userPaused`, Media Session, wake lock, keep-alive oscillator.
+- Library: `GET /api/stats`, `/api/playlist`, `/api/browse/{genres,artists,tracks}`, `/api/track/<id>`, `/api/stream/<id>`
+- Saved: `GET /api/playlists`, `GET|POST /api/playlists/<NAME>`, `POST .../add`, `POST .../remove`
 
-## Limitations
+## Stack
 
-- ~16k tracks indexed at startup (~1s).
-- No authentication — trusted LAN or reverse proxy only.
+Python 3.10+, Flask, Gunicorn · vanilla JS + Web Audio canvas · JSON playlists under `data/playlists/`
 
 ## Layout
 
-```text
-config/                    ENV example files (committed)
-deploy/gunicorn.conf.py    optional gunicorn settings
-docs/
-logs/                      runtime logs (gitignored)
-scripts/                   run-dev.sh, run-prod.sh, restart-prod.sh
-src/web/                   Flask app, playlist index, saved playlists
-  app.py
-  playlist.py
-  saved_playlist.py
-  paths.py
-static/                    Flask static assets
-templates/
-data/playlists/
-Makefile
-requirements.txt
-run.sh                     → scripts/run-prod.sh
-```
+`src/web/` app · `static/` · `templates/` · `scripts/` · `deploy/gunicorn.conf.py` · `docs/CUSTOM_VISUALIZERS.md`
+
+**Limits:** No auth — trusted LAN or reverse proxy. Missing files skipped at play time.

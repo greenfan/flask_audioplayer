@@ -18,6 +18,13 @@
         <div id="title" class="title">—</div>
         <div id="meta" class="meta mono">—</div>
       </div>
+      <div class="playlist-bar">
+        <button type="button" id="add-default" class="btn sm playlist-btn" title="Add to DEFAULT" disabled>+</button>
+        <div class="playlist-menu-wrap">
+          <button type="button" id="add-menu-btn" class="btn sm playlist-btn" title="Add to another playlist" disabled aria-haspopup="true" aria-expanded="false">++</button>
+          <ul id="playlist-menu" class="playlist-menu hidden" role="menu" aria-label="Playlists"></ul>
+        </div>
+      </div>
       <div class="controls">
         <button id="prev" class="btn" title="Previous">◀</button>
         <button id="play" class="btn primary" title="Play / Pause">▶</button>
@@ -39,6 +46,7 @@
     <section class="viz-panel">
       <div class="viz-toolbar mono">
         <select id="viz-mode" class="viz-select mono" title="Web Audio canvas modes">
+          <option value="radial">radial</option>
           <option value="diamond-radial">diamond</option>
           <option value="spectrum-bars">bars</option>
           <option value="waveform">wave</option>
@@ -46,7 +54,7 @@
           <option value="peak-meters">peaks</option>
         </select>
       </div>
-      <canvas id="viz" width="640" height="72"></canvas>
+      <canvas id="viz" width="640" height="86"></canvas>
     </section>
 
     <nav class="browse-nav" aria-label="Library views">
@@ -73,6 +81,7 @@
   </div>
 
   <audio id="audio" preload="auto" playsinline webkit-playsinline crossorigin="anonymous"></audio>
+  <script src="{{ url_for('static', filename='js/visualizers/registry.js') }}"></script>
   <script src="{{ url_for('static', filename='js/player.js') }}"></script>
 </body>
 </html>

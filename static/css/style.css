@@ -106,6 +106,88 @@ body {
   margin: 6px 0 4px;
 }
 
+.playlist-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.playlist-btn {
+  min-width: 28px;
+  padding: 4px 8px;
+  letter-spacing: 0.04em;
+}
+
+.playlist-btn.added {
+  border-color: var(--accent-dim);
+  color: var(--accent);
+}
+
+.playlist-menu-wrap {
+  position: relative;
+}
+
+.playlist-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 168px;
+  max-height: 220px;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+.playlist-menu.hidden { display: none; }
+
+.playlist-menu-floating {
+  position: fixed;
+  z-index: 30;
+}
+
+.playlist-menu li {
+  padding: 7px 10px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+}
+
+.playlist-menu li:last-child { border-bottom: none; }
+
+.playlist-menu li:hover {
+  background: #161a1e;
+  color: #e2e8ee;
+}
+
+.playlist-menu li.added {
+  color: var(--accent);
+}
+
+.playlist-menu li.playlist-menu-create {
+  color: var(--accent-dim);
+}
+
+.playlist-menu li.playlist-menu-create:hover {
+  color: var(--accent);
+}
+
+.playlist-menu li.playlist-menu-muted {
+  color: var(--dim);
+  cursor: default;
+}
+
+.playlist-menu li.playlist-menu-muted:hover {
+  background: transparent;
+  color: var(--dim);
+}
+
 .btn {
   font-family: var(--mono);
   font-size: 11px;
@@ -141,11 +223,11 @@ body {
 .viz-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 6px;
+  gap: 12px;
+  padding: 5px 7px;
   border-bottom: 1px solid var(--border);
   color: var(--dim);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .viz-select {
@@ -153,14 +235,14 @@ body {
   border: 1px solid var(--border);
   color: var(--dim);
   font-family: var(--mono);
-  font-size: 10px;
-  padding: 2px 4px;
+  font-size: 12px;
+  padding: 3px 5px;
 }
 
 #viz {
   display: block;
   width: 100%;
-  height: 72px;
+  height: 86px;
   background: #08090a;
 }
 
@@ -295,6 +377,13 @@ body {
   cursor: pointer;
   opacity: 0.35;
   transition: color 0.15s, opacity 0.15s;
+}
+
+.track-actions {
+  flex-shrink: 0;
+  display: flex;
+  gap: 2px;
+  align-items: center;
 }
 
 .browse-list li.track-row:hover .track-add-btn {

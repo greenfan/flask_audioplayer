@@ -4,6 +4,7 @@
  */
 (() => {
   const BUILTIN_VISUALIZERS = [
+    { id: "radial", label: "radial" },
     { id: "diamond-radial", label: "diamond" },
     { id: "spectrum-bars", label: "bars" },
     { id: "waveform", label: "wave" },

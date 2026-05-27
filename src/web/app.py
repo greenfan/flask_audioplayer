@@ -11,7 +11,14 @@ from flask import Flask, Response, jsonify, render_template, request, send_file
 
 from src.web.paths import STATIC_DIR, TEMPLATES_DIR
 from src.web.playlist import PlaylistIndex
-from src.web.saved_playlist import ALLOWED_NAMES, add_track_id, load_track_ids
+from src.web.saved_playlist import (
+    add_track_id,
+    create_playlist,
+    list_playlists,
+    load_track_ids,
+    remove_track_id,
+    validate_name,
+)
 
 DEFAULT_XSPF = "/home/red/Desktop/urang_cleaned.xspf"
 ENV = os.environ.get("ENV", "production").strip().lower()
@@ -212,9 +219,29 @@ def _valid_track_id(track_id: int) -> bool:
     return get_playlist().get(track_id) is not None
 
 
+@app.route("/api/playlists", methods=["GET"])
+def api_playlists_list():
+    return jsonify({"playlists": list_playlists()})
+
+
+@app.route("/api/playlists", methods=["POST"])
+def api_playlists_create():
+    data = request.get_json(silent=True) or {}
+    raw_name = data.get("name")
+    if not raw_name or not str(raw_name).strip():
+        return jsonify({"error": "name required"}), 400
+    try:
+        name, created = create_playlist(str(raw_name))
+    except ValueError:
+        return jsonify({"error": "invalid playlist name"}), 400
+    return jsonify({"name": name, "count": 0, "created": created})
+
+
 @app.route("/api/playlists/<name>")
 def api_saved_playlist(name: str):
-    if name not in ALLOWED_NAMES:
+    try:
+        name = validate_name(name)
+    except ValueError:
         return jsonify({"error": "not found"}), 404
 
     pl = get_playlist()
@@ -247,25 +274,51 @@ def api_saved_playlist(name: str):
     return jsonify({"name": name, "count": len(ids), "track_ids": ids})
 
 
-@app.route("/api/playlists/<name>/add", methods=["POST"])
-def api_saved_playlist_add(name: str):
-    if name not in ALLOWED_NAMES:
-        return jsonify({"error": "not found"}), 404
-
+def _track_id_from_request() -> int | tuple[Response, int]:
     data = request.get_json(silent=True) or {}
-    track_id = data.get("track_id")
-    if track_id is None:
+    raw = data.get("track_id")
+    if raw is None:
         return jsonify({"error": "track_id required"}), 400
     try:
-        track_id = int(track_id)
+        return int(raw)
     except (TypeError, ValueError):
         return jsonify({"error": "invalid track_id"}), 400
+
+
+@app.route("/api/playlists/<name>/add", methods=["POST"])
+def api_saved_playlist_add(name: str):
+    try:
+        name = validate_name(name)
+    except ValueError:
+        return jsonify({"error": "not found"}), 404
+
+    track_id = _track_id_from_request()
+    if isinstance(track_id, tuple):
+        return track_id
 
     if not _valid_track_id(track_id):
         return jsonify({"error": "track_id not in playlist whitelist"}), 400
 
     ids, added = add_track_id(name, track_id)
     return jsonify({"name": name, "count": len(ids), "added": added, "track_id": track_id})
+
+
+@app.route("/api/playlists/<name>/remove", methods=["POST"])
+def api_saved_playlist_remove(name: str):
+    try:
+        name = validate_name(name)
+    except ValueError:
+        return jsonify({"error": "not found"}), 404
+
+    track_id = _track_id_from_request()
+    if isinstance(track_id, tuple):
+        return track_id
+
+    if not _valid_track_id(track_id):
+        return jsonify({"error": "track_id not in playlist whitelist"}), 400
+
+    ids, removed = remove_track_id(name, track_id)
+    return jsonify({"name": name, "count": len(ids), "removed": removed, "track_id": track_id})
 
 
 if __name__ == "__main__":
