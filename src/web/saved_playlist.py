@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-_PROJECT_ROOT = Path(__file__).resolve().parent
-PLAYLISTS_DIR = _PROJECT_ROOT / "data" / "playlists"
+from src.web.paths import PLAYLISTS_DIR
+
 ALLOWED_NAMES = frozenset({"DEFAULT"})
 
 

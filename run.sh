@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
+# Deprecated: use `make prod` or scripts/run-prod.sh
 set -euo pipefail
-cd "$(dirname "$0")"
-if [[ -x .venv/bin/gunicorn ]]; then
-  GUNICORN=.venv/bin/gunicorn
-else
-  GUNICORN=gunicorn
-fi
-exec "$GUNICORN" -b 0.0.0.0:8888 -w 2 app:app
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+exec "$ROOT/scripts/run-prod.sh" "$@"

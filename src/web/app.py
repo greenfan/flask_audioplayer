@@ -3,26 +3,45 @@
 
 from __future__ import annotations
 
+import logging
 import mimetypes
 import os
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
-from playlist import PlaylistIndex
-from saved_playlist import ALLOWED_NAMES, add_track_id, load_track_ids
+from src.web.paths import STATIC_DIR, TEMPLATES_DIR
+from src.web.playlist import PlaylistIndex
+from src.web.saved_playlist import ALLOWED_NAMES, add_track_id, load_track_ids
 
 DEFAULT_XSPF = "/home/red/Desktop/urang_cleaned.xspf"
+ENV = os.environ.get("ENV", "production").strip().lower()
+DEBUG = os.environ.get("DEBUG", "1" if ENV == "development" else "0") == "1"
 XSPF_PATH = os.environ.get("XSPF_PATH", DEFAULT_XSPF)
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8888"))
 
-app = Flask(__name__)
+_log_level = logging.DEBUG if DEBUG else logging.INFO
+logging.basicConfig(
+    level=_log_level,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("web_mp3_player")
+
+app = Flask(
+    __name__,
+    template_folder=str(TEMPLATES_DIR),
+    static_folder=str(STATIC_DIR),
+)
+app.config["ENV"] = ENV
+app.config["DEBUG"] = DEBUG
+
 playlist: PlaylistIndex | None = None
 
 
 def get_playlist() -> PlaylistIndex:
     global playlist
     if playlist is None:
+        logger.info("Loading playlist from %s", XSPF_PATH)
         playlist = PlaylistIndex(XSPF_PATH)
     return playlist
 
@@ -41,6 +60,7 @@ def api_stats():
             "total": len(pl),
             "existing": existing,
             "xspf": pl.xspf_path,
+            "env": ENV,
         }
     )
 
@@ -152,7 +172,6 @@ def _stream_file(path: str):
             download_name=os.path.basename(path),
         )
 
-    # bytes=start-end
     match = range_header.replace("bytes=", "").split("-")
     start = int(match[0]) if match[0] else 0
     end = int(match[1]) if len(match) > 1 and match[1] else size - 1
@@ -250,8 +269,9 @@ def api_saved_playlist_add(name: str):
 
 
 if __name__ == "__main__":
+    print(f"ENV={ENV} DEBUG={DEBUG}")
     print(f"Loading playlist: {XSPF_PATH}")
     pl = get_playlist()
     print(f"Tracks: {len(pl)} | Existing files: {sum(1 for t in pl.tracks if t.exists)}")
     print(f"Listen: http://{HOST}:{PORT}/  (LAN: http://<this-machine-ip>:{PORT}/)")
-    app.run(host=HOST, port=PORT, debug=False, threaded=True)
+    app.run(host=HOST, port=PORT, debug=DEBUG, threaded=True)

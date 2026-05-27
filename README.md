@@ -8,31 +8,79 @@ Minimal Flask player for remote browser playback of a large XSPF playlist, with 
 - Audio files at paths listed in the playlist (on the server host)
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+make install
+# or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
-## Run
+## Environments (dev vs prod)
+
+| | **Development** | **Production** |
+|---|-----------------|----------------|
+| Purpose | Local hacking, auto-reload | LAN server (`0.0.0.0:8888`) |
+| `ENV` | `development` | `production` |
+| `DEBUG` | `1` | `0` |
+| Default bind | `127.0.0.1:5000` | `0.0.0.0:8888` |
+| Server | gunicorn `--reload`, 1 worker | gunicorn, no reload, `GUNICORN_WORKERS` (default 2) |
+| Logs | `logs/dev-*.log` | `logs/access.log`, `logs/error.log` |
+
+Copy an example env file and edit locally (never commit `.env`):
 
 ```bash
-cd /mnt/Delta/Bash_Projects/web_mp3_player
-.venv/bin/python app.py
+cp config/development.env.example .env   # dev machine
+cp config/production.env.example .env    # prod host
 ```
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `XSPF_PATH` | `/home/red/Desktop/urang_cleaned.xspf` | Playlist |
-| `HOST` | `0.0.0.0` | Bind (LAN) |
-| `PORT` | `8888` | HTTP port |
+Scripts load **`.env` first**, then merge defaults from `config/${ENV}.env.example`.
 
-- Local: `http://127.0.0.1:8888/`
-- LAN: `http://<server-ip>:8888/`
-
-Production:
+### Commands
 
 ```bash
-.venv/bin/gunicorn -b 0.0.0.0:8888 -w 2 app:app
+make dev       # development: reload on port 5000
+make prod      # production: foreground on 8888
+make restart   # stop prod gunicorn + daemon on 8888
 ```
+
+Equivalent:
+
+```bash
+./scripts/run-dev.sh
+./scripts/run-prod.sh          # foreground
+./scripts/run-prod.sh --daemon
+./scripts/restart-prod.sh
+```
+
+Legacy: `./run.sh` → `scripts/run-prod.sh`.
+
+## Environment variables
+
+| Variable | Dev example | Prod example | Description |
+|----------|-------------|--------------|-------------|
+| `ENV` | `development` | `production` | Deployment tier |
+| `DEBUG` | `1` | `0` | Verbose app logging |
+| `HOST` | `127.0.0.1` | `0.0.0.0` | Bind address |
+| `PORT` | `5000` | `8888` | HTTP port |
+| `XSPF_PATH` | (your playlist) | (your playlist) | XSPF file on server |
+| `GUNICORN_WORKERS` | `1` | `2` | Worker processes |
+| `GUNICORN_TIMEOUT` | `120` | `120` | Worker timeout (seconds) |
+| `ACCESS_LOG_FILE` | `logs/dev-access.log` | `logs/access.log` | Gunicorn access log |
+| `ERROR_LOG_FILE` | `logs/dev-error.log` | `logs/error.log` | Gunicorn error log |
+| `LOG_LEVEL` | `debug` | `info` | Gunicorn log level |
+
+Optional: `deploy/gunicorn.conf.py` for `gunicorn -c deploy/gunicorn.conf.py src.web.app:app`.
+
+## Git workflow
+
+```text
+main                          stable releases (merge from develop)
+develop                       integration branch (optional)
+feature/*                     e.g. feature/diamond-radial-visualizer
+```
+
+1. Branch from `develop` (or `main` if no `develop` yet): `git checkout -b feature/my-change`
+2. Commit; open PR into `develop`
+3. Release: merge `develop` → `main`, tag, deploy with `make restart` on the server
+
+Never commit `.env` or secrets. Example files live under `config/*.env.example`.
 
 ## UI
 
@@ -41,47 +89,37 @@ Production:
 | **viz mode dropdown** | HTML5 Web Audio canvas visualizer (diamond radial default, bars, wave, mirror, peaks) |
 | **DEFAULT tab** | Saved playlist; use **+** on tracks to add |
 
-Visualizers use the browser `<audio>` element and Web Audio API.
-
 ## API
-
-Playlist (path allowlist only):
 
 - `GET /api/stats`, `/api/playlist`, `/api/track/<id>`, `/api/stream/<id>`
 - `GET /api/playlists/DEFAULT`, `POST /api/playlists/DEFAULT/add`
 
 ## iOS / iPad background playback
 
-Safari and iPadOS aggressively suspend `<audio>` when the screen locks or the tab is hidden. This player is tuned to keep playback going when possible:
-
-| Mechanism | Purpose |
-|-----------|---------|
-| `preload="auto"` + `playsinline` | Load ahead; avoid fullscreen takeover on iOS |
-| `userPaused` flag | Only user-initiated pause is honored when hidden |
-| Spurious-pause resume | If Safari pauses while hidden and the user did not pause, playback resumes |
-| Media Session API | Lock-screen / Control Center metadata and transport |
-| Silent Web Audio keep-alive | Near-silent oscillator keeps the audio session active while playing |
-| Screen Wake Lock | Optional `navigator.wakeLock` while playing (where supported) |
-
-**Tips for iPad**
-
-1. Start playback with a tap (required by iOS autoplay policy).
-2. Add the site to the Home Screen for a more app-like session.
-3. Use wired or Bluetooth output; some routes behave better than speaker-only.
-4. Background playback is best-effort — iOS may still stop audio under memory pressure or after long idle periods.
+See previous README section — `userPaused`, Media Session, wake lock, keep-alive oscillator.
 
 ## Limitations
 
 - ~16k tracks indexed at startup (~1s).
-- No authentication — use on trusted LAN or behind a proxy.
+- No authentication — trusted LAN or reverse proxy only.
 
 ## Layout
 
-```
-app.py                 Flask routes
-playlist.py            XSPF index + whitelist
-saved_playlist.py      DEFAULT saved playlist
-templates/index.html
-static/js/player.js
-static/css/style.css
+```text
+config/                    ENV example files (committed)
+deploy/gunicorn.conf.py    optional gunicorn settings
+docs/
+logs/                      runtime logs (gitignored)
+scripts/                   run-dev.sh, run-prod.sh, restart-prod.sh
+src/web/                   Flask app, playlist index, saved playlists
+  app.py
+  playlist.py
+  saved_playlist.py
+  paths.py
+static/                    Flask static assets
+templates/
+data/playlists/
+Makefile
+requirements.txt
+run.sh                     → scripts/run-prod.sh
 ```
