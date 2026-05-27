@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>stealth // audio</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <span class="brand">STEALTH</span>
+      <span id="stats" class="stats mono">—</span>
+    </header>
+
+    <section class="player-bar">
+      <div class="now-compact">
+        <div id="title" class="title">—</div>
+        <div id="meta" class="meta mono">—</div>
+      </div>
+      <div class="controls">
+        <button id="prev" class="btn" title="Previous">◀</button>
+        <button id="play" class="btn primary" title="Play / Pause">▶</button>
+        <button id="next" class="btn" title="Next">▶▶</button>
+        <label class="vol">
+          <span class="mono">VOL</span>
+          <input type="range" id="volume" min="0" max="100" value="80">
+        </label>
+      </div>
+      <div class="progress-wrap">
+        <input type="range" id="seek" class="seek" min="0" max="1000" value="0" step="1">
+        <div class="times mono">
+          <span id="elapsed">0:00</span>
+          <span id="duration">0:00</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="viz-panel">
+      <div class="viz-toolbar mono">
+        <select id="viz-mode" class="viz-select mono" title="Web Audio canvas modes">
+          <option value="diamond-radial">diamond</option>
+          <option value="spectrum-bars">bars</option>
+          <option value="waveform">wave</option>
+          <option value="mirror-bars">mirror</option>
+          <option value="peak-meters">peaks</option>
+        </select>
+      </div>
+      <canvas id="viz" width="640" height="72"></canvas>
+    </section>
+
+    <nav class="browse-nav" aria-label="Library views">
+      <button type="button" class="nav-tab active" data-view="genres">Genres</button>
+      <button type="button" class="nav-tab" data-view="artists">Artists</button>
+      <button type="button" class="nav-tab" data-view="all">All tracks</button>
+      <button type="button" class="nav-tab" data-view="default" id="nav-default">DEFAULT <span id="default-count" class="default-count">(0)</span></button>
+    </nav>
+
+    <div id="crumb" class="crumb mono hidden"></div>
+
+    <section class="library">
+      <div class="search-row">
+        <input type="search" id="search" placeholder="search title, artist, genre…" autocomplete="off">
+        <button id="search-btn" class="btn sm">GO</button>
+      </div>
+      <ul id="list" class="browse-list"></ul>
+      <div class="pager">
+        <button id="page-prev" class="btn sm">◀ page</button>
+        <span id="page-info" class="mono">—</span>
+        <button id="page-next" class="btn sm">page ▶</button>
+      </div>
+    </section>
+  </div>
+
+  <audio id="audio" preload="auto" playsinline webkit-playsinline crossorigin="anonymous"></audio>
+  <script src="{{ url_for('static', filename='js/player.js') }}"></script>
+</body>
+</html>

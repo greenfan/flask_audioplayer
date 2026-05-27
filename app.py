@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Stealth Flask web audio player — XSPF playlist, Range streaming, API."""
+
+from __future__ import annotations
+
+import mimetypes
+import os
+
+from flask import Flask, Response, jsonify, render_template, request, send_file
+
+from playlist import PlaylistIndex
+from saved_playlist import ALLOWED_NAMES, add_track_id, load_track_ids
+
+DEFAULT_XSPF = "/home/red/Desktop/urang_cleaned.xspf"
+XSPF_PATH = os.environ.get("XSPF_PATH", DEFAULT_XSPF)
+HOST = os.environ.get("HOST", "0.0.0.0")
+PORT = int(os.environ.get("PORT", "8888"))
+
+app = Flask(__name__)
+playlist: PlaylistIndex | None = None
+
+
+def get_playlist() -> PlaylistIndex:
+    global playlist
+    if playlist is None:
+        playlist = PlaylistIndex(XSPF_PATH)
+    return playlist
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/stats")
+def api_stats():
+    pl = get_playlist()
+    existing = sum(1 for t in pl.tracks if t.exists)
+    return jsonify(
+        {
+            "total": len(pl),
+            "existing": existing,
+            "xspf": pl.xspf_path,
+        }
+    )
+
+
+@app.route("/api/browse/genres")
+def api_browse_genres():
+    pl = get_playlist()
+    return jsonify({"items": pl.browse_genres(), "total": len(pl.by_genre)})
+
+
+@app.route("/api/browse/artists")
+def api_browse_artists():
+    pl = get_playlist()
+    return jsonify({"items": pl.browse_artists(), "total": len(pl.by_artist)})
+
+
+@app.route("/api/browse/tracks")
+def api_browse_tracks():
+    pl = get_playlist()
+    genre = request.args.get("genre", "").strip()
+    artist = request.args.get("artist", "").strip()
+    offset = max(0, request.args.get("offset", 0, type=int))
+    limit = min(200, max(1, request.args.get("limit", 100, type=int)))
+    q = request.args.get("q", "").strip()
+
+    if genre and artist:
+        return jsonify({"error": "use genre or artist, not both"}), 400
+    if genre:
+        ids = pl.by_genre.get(genre)
+        if ids is None:
+            return jsonify({"error": "genre not found"}), 404
+        filter_name, filter_key = genre, "genre"
+    elif artist:
+        ids = pl.by_artist.get(artist)
+        if ids is None:
+            return jsonify({"error": "artist not found"}), 404
+        filter_name, filter_key = artist, "artist"
+    else:
+        return jsonify({"error": "genre or artist required"}), 400
+
+    if q:
+        matched, _ = pl.search_ids(q, offset=0, limit=len(pl))
+        id_set = set(ids)
+        ids = [i for i in matched if i in id_set]
+
+    items, total = pl.tracks_for_ids(ids, offset=offset, limit=limit)
+    return jsonify(
+        {
+            "items": items,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            filter_key: filter_name,
+            "query": q or None,
+        }
+    )
+
+
+@app.route("/api/playlist")
+def api_playlist():
+    pl = get_playlist()
+    offset = max(0, request.args.get("offset", 0, type=int))
+    limit = min(200, max(1, request.args.get("limit", 100, type=int)))
+    q = request.args.get("q", "").strip()
+
+    if q:
+        ids, total = pl.search_ids(q, offset=offset, limit=limit)
+        items = [pl.get(i).to_dict() for i in ids if pl.get(i)]
+        return jsonify(
+            {
+                "items": items,
+                "total": total,
+                "query": q,
+                "offset": offset,
+                "limit": limit,
+            }
+        )
+
+    return jsonify(
+        {
+            "items": pl.slice(offset=offset, limit=limit),
+            "total": len(pl),
+            "offset": offset,
+            "limit": limit,
+        }
+    )
+
+
+@app.route("/api/track/<int:track_id>")
+def api_track(track_id: int):
+    track = get_playlist().get(track_id)
+    if track is None:
+        return jsonify({"error": "not found"}), 404
+    return jsonify(track.to_dict())
+
+
+def _stream_file(path: str):
+    size = os.path.getsize(path)
+    mime, _ = mimetypes.guess_type(path)
+    if not mime:
+        mime = "audio/mpeg"
+
+    range_header = request.headers.get("Range")
+    if not range_header:
+        return send_file(
+            path,
+            mimetype=mime,
+            conditional=True,
+            download_name=os.path.basename(path),
+        )
+
+    # bytes=start-end
+    match = range_header.replace("bytes=", "").split("-")
+    start = int(match[0]) if match[0] else 0
+    end = int(match[1]) if len(match) > 1 and match[1] else size - 1
+    end = min(end, size - 1)
+    length = end - start + 1
+
+    def generate():
+        with open(path, "rb") as f:
+            f.seek(start)
+            remaining = length
+            chunk = 64 * 1024
+            while remaining > 0:
+                data = f.read(min(chunk, remaining))
+                if not data:
+                    break
+                remaining -= len(data)
+                yield data
+
+    resp = Response(generate(), status=206, mimetype=mime, direct_passthrough=True)
+    resp.headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    resp.headers["Accept-Ranges"] = "bytes"
+    resp.headers["Content-Length"] = str(length)
+    return resp
+
+
+@app.route("/api/stream/<int:track_id>")
+def api_stream(track_id: int):
+    pl = get_playlist()
+    path = pl.resolve_path(track_id)
+    if path is None:
+        return jsonify({"error": "not found"}), 404
+    if not os.path.isfile(path):
+        return jsonify({"error": "file missing on server"}), 404
+    return _stream_file(path)
+
+
+def _valid_track_id(track_id: int) -> bool:
+    return get_playlist().get(track_id) is not None
+
+
+@app.route("/api/playlists/<name>")
+def api_saved_playlist(name: str):
+    if name not in ALLOWED_NAMES:
+        return jsonify({"error": "not found"}), 404
+
+    pl = get_playlist()
+    ids = load_track_ids(name)
+    offset = max(0, request.args.get("offset", 0, type=int))
+    limit_arg = request.args.get("limit", type=int)
+    q = request.args.get("q", "").strip()
+
+    if limit_arg is not None:
+        limit = min(200, max(1, limit_arg))
+        work_ids = ids
+        if q:
+            matched, _ = pl.search_ids(q, offset=0, limit=len(pl))
+            id_set = set(ids)
+            work_ids = [i for i in matched if i in id_set]
+        items, total = pl.tracks_for_ids(work_ids, offset=offset, limit=limit)
+        return jsonify(
+            {
+                "name": name,
+                "count": len(ids),
+                "track_ids": ids,
+                "items": items,
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+                "query": q or None,
+            }
+        )
+
+    return jsonify({"name": name, "count": len(ids), "track_ids": ids})
+
+
+@app.route("/api/playlists/<name>/add", methods=["POST"])
+def api_saved_playlist_add(name: str):
+    if name not in ALLOWED_NAMES:
+        return jsonify({"error": "not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+    track_id = data.get("track_id")
+    if track_id is None:
+        return jsonify({"error": "track_id required"}), 400
+    try:
+        track_id = int(track_id)
+    except (TypeError, ValueError):
+        return jsonify({"error": "invalid track_id"}), 400
+
+    if not _valid_track_id(track_id):
+        return jsonify({"error": "track_id not in playlist whitelist"}), 400
+
+    ids, added = add_track_id(name, track_id)
+    return jsonify({"name": name, "count": len(ids), "added": added, "track_id": track_id})
+
+
+if __name__ == "__main__":
+    print(f"Loading playlist: {XSPF_PATH}")
+    pl = get_playlist()
+    print(f"Tracks: {len(pl)} | Existing files: {sum(1 for t in pl.tracks if t.exists)}")
+    print(f"Listen: http://{HOST}:{PORT}/  (LAN: http://<this-machine-ip>:{PORT}/)")
+    app.run(host=HOST, port=PORT, debug=False, threaded=True)
