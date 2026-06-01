@@ -9,6 +9,7 @@ import os
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
+from src.web.offline_dump import list_dumps, save_manifest, save_track_dump
 from src.web.paths import STATIC_DIR, TEMPLATES_DIR
 from src.web.playlist import PlaylistIndex
 from src.web.saved_playlist import (
@@ -319,6 +320,60 @@ def api_saved_playlist_remove(name: str):
 
     ids, removed = remove_track_id(name, track_id)
     return jsonify({"name": name, "count": len(ids), "removed": removed, "track_id": track_id})
+
+
+@app.route("/api/offline-cache", methods=["GET"])
+def api_offline_cache_list():
+    tracks = list_dumps()
+    return jsonify({"dir": ".local/offline-cache", "count": len(tracks), "tracks": tracks})
+
+
+@app.route("/api/offline-cache/dump/<int:track_id>", methods=["POST"])
+def api_offline_cache_dump(track_id: int):
+    if not _valid_track_id(track_id):
+        return jsonify({"error": "track_id not in playlist whitelist"}), 400
+
+    data = request.get_data(cache=False)
+    if not data:
+        return jsonify({"error": "empty body"}), 400
+
+    source = request.headers.get("X-Cache-Source", "browser")
+    try:
+        entry = save_track_dump(track_id, data, source=source)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    return jsonify({"ok": True, "track": entry})
+
+
+@app.route("/api/offline-cache/manifest", methods=["POST"])
+def api_offline_cache_manifest():
+    data = request.get_json(silent=True) or {}
+    tracks = data.get("tracks")
+    if not isinstance(tracks, list):
+        return jsonify({"error": "tracks array required"}), 400
+
+    cleaned = []
+    for item in tracks:
+        if not isinstance(item, dict):
+            continue
+        try:
+            tid = int(item.get("track_id"))
+        except (TypeError, ValueError):
+            continue
+        if not _valid_track_id(tid):
+            continue
+        cleaned.append(
+            {
+                "track_id": tid,
+                "bytes": int(item.get("bytes") or 0),
+                "storage": item.get("storage"),
+                "cached_at": item.get("cached_at"),
+            }
+        )
+
+    manifest = save_manifest(cleaned, client=data.get("client"))
+    return jsonify({"ok": True, "manifest": manifest})
 
 
 if __name__ == "__main__":

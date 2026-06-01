@@ -55,12 +55,22 @@ export const myViz = {
 
 | id | label |
 |----|-------|
+| `burning-ship` | burning ship |
 | `radial` | radial |
 | `diamond-radial` | diamond |
+| `fractal-zoom` | fractal |
 | `spectrum-bars` | bars |
 | `waveform` | wave |
 | `mirror-bars` | mirror |
 | `peak-meters` | peaks |
+
+Canvas height is **240px** (see `#viz` in `static/css/style.css`).
+
+### Burning Ship (pre-rendered video)
+
+- Module: `static/js/visualizers/burning-ship.js`
+- Assets: `static/assets/burning-ship-preview.webm` (preview), `burning-ship-zoom.webm` (full, generated locally)
+- Render: `make render-burning-ship` / `scripts/render-burning-ship.py`
 
 ## Optional later
 

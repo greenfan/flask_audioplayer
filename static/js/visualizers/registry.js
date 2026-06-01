@@ -4,8 +4,10 @@
  */
 (() => {
   const BUILTIN_VISUALIZERS = [
+    { id: "burning-ship", label: "burning ship" },
     { id: "radial", label: "radial" },
     { id: "diamond-radial", label: "diamond" },
+    { id: "fractal-zoom", label: "fractal" },
     { id: "spectrum-bars", label: "bars" },
     { id: "waveform", label: "wave" },
     { id: "mirror-bars", label: "mirror" },

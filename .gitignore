@@ -7,6 +7,7 @@ __pycache__/
 .Python
 dist/
 build/
+static/assets/burning-ship-zoom.webm
 
 .DS_Store
 Thumbs.db
@@ -22,6 +23,8 @@ Thumbs.db
 *~
 
 node_modules/
+
+.local/
 
 logs/*.log
 logs/gunicorn.log

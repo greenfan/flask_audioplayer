@@ -1,0 +1,8 @@
+[
+  { "t": 0,   "cx": -1.75, "cy": -0.02, "log_zoom": 0.0,  "ease": "cruise" },
+  { "t": 25,  "cx": -1.76, "cy": -0.015, "log_zoom": 1.8,  "ease": "fast" },
+  { "t": 55,  "cx": -1.761, "cy": -0.012, "log_zoom": 3.2, "ease": "slow" },
+  { "t": 80,  "cx": -1.7612, "cy": -0.0115, "log_zoom": 4.6, "ease": "fast" },
+  { "t": 105, "cx": -1.76125, "cy": -0.0113, "log_zoom": 5.4, "ease": "slow" },
+  { "t": 120, "cx": -1.75, "cy": -0.02, "log_zoom": 0.0, "ease": "cruise" }
+]

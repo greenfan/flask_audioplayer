@@ -1,4 +1,4 @@
-.PHONY: dev prod restart install
+.PHONY: dev prod restart install render-burning-ship render-burning-ship-preview render-burning-ship-lite
 
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
@@ -14,3 +14,18 @@ restart:
 install:
 	python3 -m venv $(ROOT)/.venv
 	$(ROOT)/.venv/bin/pip install -r $(ROOT)/requirements.txt
+
+install-dev:
+	$(ROOT)/.venv/bin/pip install -r $(ROOT)/requirements-dev.txt
+
+render-burning-ship-preview:
+	$(ROOT)/.venv/bin/pip install -q -r $(ROOT)/requirements-dev.txt
+	$(ROOT)/.venv/bin/python $(ROOT)/scripts/render-burning-ship.py --preview
+
+render-burning-ship-lite:
+	$(ROOT)/.venv/bin/pip install -q -r $(ROOT)/requirements-dev.txt
+	$(ROOT)/.venv/bin/python $(ROOT)/scripts/render-burning-ship.py --lite
+
+render-burning-ship:
+	$(ROOT)/.venv/bin/pip install -q -r $(ROOT)/requirements-dev.txt
+	$(ROOT)/.venv/bin/python $(ROOT)/scripts/render-burning-ship.py

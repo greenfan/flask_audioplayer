@@ -7,6 +7,8 @@
   const volume = document.getElementById("volume");
   const titleEl = document.getElementById("title");
   const metaEl = document.getElementById("meta");
+  const cacheStatusEl = document.getElementById("cache-status");
+  const cacheDumpBtn = document.getElementById("cache-dump-btn");
   const elapsedEl = document.getElementById("elapsed");
   const durationEl = document.getElementById("duration");
   const listEl = document.getElementById("list");
@@ -44,6 +46,59 @@
   let userPaused = false;
   let wakeLock = null;
   let keepAliveOsc = null;
+  let currentTrackMeta = null;
+  let cacheSeeded = false;
+  let activeBlobUrl = null;
+
+  const offlineMeta = window.OfflineCacheMeta || null;
+  const hasSwController = () => offlineMeta?.hasActiveSw?.() || false;
+  const offlineCacheMode = () => {
+    if (!offlineMeta) return null;
+    if (offlineMeta.hasIdbCache?.()) return "idb";
+    if (offlineMeta.hasSwCache?.()) return "sw";
+    return null;
+  };
+  const offlineCacheBlockReason = () => {
+    if (!offlineMeta) return "cache script missing";
+    if (offlineCacheMode()) return null;
+    return "no browser storage";
+  };
+  const supportsOfflineCache = () => !!offlineCacheMode();
+
+  const revokeActiveBlobUrl = () => {
+    if (!activeBlobUrl) return;
+    URL.revokeObjectURL(activeBlobUrl);
+    activeBlobUrl = null;
+  };
+
+  const tryLocalPlayback = async (trackId) => {
+    if (!offlineMeta || trackId == null) return false;
+    const localUrl = await offlineMeta.getBlobUrl(trackId);
+    if (!localUrl) return false;
+    revokeActiveBlobUrl();
+    activeBlobUrl = localUrl;
+    audio.src = localUrl;
+    try {
+      await audio.play();
+      setCacheStatus("available (local)");
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const resolvePlaybackSrc = async (trackId) => {
+    if (!navigator.onLine && offlineMeta) {
+      const localUrl = await offlineMeta.getBlobUrl(trackId);
+      if (localUrl) return { src: localUrl, local: true };
+    }
+    return { src: `/api/stream/${trackId}`, local: false };
+  };
+
+  const setCacheStatus = (text) => {
+    if (!cacheStatusEl) return;
+    cacheStatusEl.textContent = `offline cache: ${text}`;
+  };
 
   const fmt = (s) => {
     if (!isFinite(s) || s < 0) return "0:00";
@@ -59,6 +114,7 @@
   };
 
   const setNowPlaying = (t) => {
+    currentTrackMeta = t;
     titleEl.textContent = t.title || "—";
     metaEl.textContent = [t.creator, t.album, t.genre].filter(Boolean).join(" · ") || t.path || "—";
     document.querySelectorAll(".browse-list li.track-row").forEach((li) => {
@@ -134,11 +190,45 @@
     setNowPlaying(t);
     updatePlaylistButtons();
 
-    audio.src = `/api/stream/${id}`;
+    revokeActiveBlobUrl();
+    const playback = await resolvePlaybackSrc(id);
+    audio.src = playback.src;
+    if (playback.local) activeBlobUrl = playback.src;
+    seedTrackOfflineCache(id);
     if (autoplay) {
       try { await audio.play(); } catch (_) { /* gesture */ }
     }
     playBtn.textContent = audio.paused ? "▶" : "❚❚";
+  };
+
+  const seedTrackOfflineCache = async (trackId) => {
+    if (!supportsOfflineCache() || trackId == null) return;
+    try {
+      const alreadyCached = await offlineMeta.isCached(trackId);
+      if (alreadyCached) {
+        const meta = await offlineMeta.get(trackId).catch(() => null);
+        const storage = meta?.storage || (await offlineMeta.isSwCached(trackId) ? "sw" : "idb");
+        await offlineMeta.markCached(trackId, meta?.sizeBytes || null, storage);
+        if (trackId === currentId) {
+          setCacheStatus(storage === "idb" ? "available (temp)" : "available");
+        }
+        return;
+      }
+
+      await offlineMeta.markDownloading(trackId);
+      if (trackId === currentId) setCacheStatus("caching...");
+
+      const result = await offlineMeta.prefetchTrack(trackId);
+      await offlineMeta.markCached(trackId, result.size, result.storage);
+
+      if (trackId === currentId) {
+        setCacheStatus(result.storage === "idb" ? "available (temp)" : "available");
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "prefetch failed";
+      await offlineMeta.markFailed(trackId, reason);
+      if (trackId === currentId) setCacheStatus(`failed (${reason})`);
+    }
   };
 
   const updateCrumb = () => {
@@ -575,6 +665,19 @@
     seek.dataset.durationSec = String(audio.duration);
   });
 
+  audio.addEventListener("error", async () => {
+    if (!audio.src || currentId == null) return;
+    const recovered = await tryLocalPlayback(currentId);
+    if (recovered) return;
+    const cached = supportsOfflineCache() ? await offlineMeta.isCached(currentId) : false;
+    if (!navigator.onLine || !cached) {
+      setCacheStatus(cached ? "available (local)" : "offline not cached");
+      if (!cached && currentTrackMeta) {
+        metaEl.textContent = `${[currentTrackMeta.creator, currentTrackMeta.album, currentTrackMeta.genre].filter(Boolean).join(" · ") || currentTrackMeta.path || "—"} · offline unavailable`;
+      }
+    }
+  });
+
   const runSearch = () => {
     listOffset = 0;
     loadBrowse();
@@ -634,7 +737,7 @@
 
   let audioCtx, analyser, source, vizAnim;
   const vizCtx = vizCanvas.getContext("2d");
-  const VIZ_HEIGHT = 86;
+  const VIZ_HEIGHT = 240;
   let vizLogicalW = 640;
   let vizLogicalH = VIZ_HEIGHT;
 
@@ -987,13 +1090,15 @@
     vizCtx.fillStyle = "#08090a";
     vizCtx.fillRect(0, 0, w, h);
 
-    if (!analyser) {
+    if (!analyser && webVizStyle !== "burning-ship") {
       vizAnim = requestAnimationFrame(drawViz);
       return;
     }
 
-    const buf = new Uint8Array(analyser.frequencyBinCount);
-    analyser.getByteFrequencyData(buf);
+    const buf = analyser
+      ? new Uint8Array(analyser.frequencyBinCount)
+      : new Uint8Array(0);
+    if (analyser) analyser.getByteFrequencyData(buf);
 
     if (webVizStyle === "radial") {
       drawRadialUnit(vizCtx, w, h, buf, drawRadial);
@@ -1003,6 +1108,11 @@
       drawRadialVerticalMirrorOverlay(vizCtx, w, h, buf, drawDiamondRadial);
     } else if (webVizStyle === "waveform") {
       drawWaveform(vizCtx, analyser, w, h);
+    } else if (webVizStyle === "burning-ship" && window.BurningShipViz) {
+      window.BurningShipViz.setAudio?.(audio);
+      window.BurningShipViz.draw(vizCtx, analyser, w, h);
+    } else if (webVizStyle === "fractal-zoom" && window.FractalZoomViz) {
+      window.FractalZoomViz.draw(vizCtx, analyser, w, h);
     } else {
       drawBarModes(vizCtx, w, h, buf, webVizStyle);
     }
@@ -1028,7 +1138,64 @@
     if (audio.paused && !audio.ended) audio.play().catch(() => {});
   });
 
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", async (event) => {
+      const data = event.data || {};
+      if (typeof data !== "object") return;
+      if (data.trackId == null || data.trackId !== currentId) return;
+      if (data.type === "offline-cache-saved" || data.type === "offline-cache-hit") {
+        await offlineMeta?.markCached(currentId, null, "sw");
+        setCacheStatus("available");
+      } else if (data.type === "offline-cache-miss") {
+        setCacheStatus(navigator.onLine ? "not cached" : "offline not cached");
+      }
+    });
+    navigator.serviceWorker.ready.then(() => {
+      if (currentId != null) seedTrackOfflineCache(currentId);
+    }).catch(() => {});
+  }
+
+  if (cacheDumpBtn) {
+    cacheDumpBtn.addEventListener("click", async () => {
+      if (!offlineMeta?.dumpAllToServer) {
+        setCacheStatus("dump unavailable");
+        return;
+      }
+      cacheDumpBtn.disabled = true;
+      const prevLabel = cacheDumpBtn.textContent;
+      try {
+        const result = await offlineMeta.dumpAllToServer((progress) => {
+          if (progress.phase === "track") {
+            setCacheStatus(`dump ${progress.index}/${progress.total} → .local`);
+          } else {
+            setCacheStatus("dump writing manifest…");
+          }
+        });
+        if (!result.trackIds.length) {
+          setCacheStatus("dump: nothing cached");
+        } else {
+          setCacheStatus(`dumped ${result.uploaded}/${result.trackIds.length} → .local`);
+        }
+      } catch (err) {
+        setCacheStatus(`dump failed (${err instanceof Error ? err.message : "error"})`);
+      } finally {
+        cacheDumpBtn.disabled = false;
+        cacheDumpBtn.textContent = prevLabel;
+      }
+    });
+  }
+
   drawViz();
+  const cacheMode = offlineCacheMode();
+  if (cacheMode) {
+    setCacheStatus(cacheMode === "idb" ? "temp storage" : "cache ready");
+    if (!cacheSeeded) {
+      cacheSeeded = true;
+      offlineMeta.requestPersistentStorage().catch(() => {});
+    }
+  } else {
+    setCacheStatus(`unavailable (${offlineCacheBlockReason()})`);
+  }
   fetchStats();
   refreshDefaultCount();
   updatePlaylistButtons();
