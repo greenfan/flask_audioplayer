@@ -8,6 +8,7 @@ Flask + HTML5 player for a large **XSPF** library on the server. Browse, stream 
 make install && make dev    # 127.0.0.1:5000, reload
 make prod                   # 0.0.0.0:8888
 ```
+contains multiple xspf playlists
 
 Copy `config/development.env.example` or `config/production.env.example` → repo-root `.env` (never commit). Scripts merge `.env` + `config/${ENV}.env.example`.
 
