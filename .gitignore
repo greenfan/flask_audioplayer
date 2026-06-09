@@ -10,7 +10,6 @@ build/
 
 .DS_Store
 Thumbs.db
-Screenshot*.png
 
 .env
 .env.*
@@ -24,16 +23,7 @@ Screenshot*.png
 
 node_modules/
 
-.local/
-build/
-
 logs/*.log
 logs/gunicorn.log
-
-# Generated / local media and playlists
-static/assets/
-data/playlists/*.json
-!data/playlists/.gitkeep
-!data/playlists/*.example.json
-
-requirements-dev.txt
+static/*
+static/
