@@ -24,7 +24,7 @@ render-burning-ship-preview:
 
 render-burning-ship-lite:
 	$(ROOT)/.venv/bin/pip install -q -r $(ROOT)/requirements-dev.txt
-	$(ROOT)/.venv/bin/python $(ROOT)/scripts/render-burning-ship.py --lite
+	$(ROOT)/.venv/bin/python $(ROOT)/scripts/render-burning-ship.py --lite --frames 3000 --fps 15 --jobs 16 --output $(ROOT)/static/assets/burning-ship-lite.webm
 
 render-burning-ship:
 	$(ROOT)/.venv/bin/pip install -q -r $(ROOT)/requirements-dev.txt

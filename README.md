@@ -20,7 +20,7 @@ Copy `config/development.env.example` or `config/production.env.example` → rep
 
 | Source | Role | Change via |
 |--------|------|------------|
-| **XSPF** | Full library index (~16k tracks, paths on disk) | `XSPF_PATH` in `.env` (default in `src/web/app.py`: `urang_cleaned.xspf`) |
+| **XSPF** | Full library index (paths on disk) | Merged: `urang_cleaned.xspf` (primary browse order) + `playlistrockyou.xspf`; override with `XSPF_PATH` in `.env` |
 | **`DEFAULT`** | Your saved subset (track IDs only) | Edit `data/playlists/DEFAULT.json`, or UI **+** / **-** / tab **DEFAULT** |
 | **Other saved** | Extra JSON playlists | `data/playlists/<NAME>.json` or **++** menu → create |
 
@@ -59,7 +59,11 @@ Quick verification:
 1. Play a track online and confirm cache status becomes `available` or `available (temp)`.
 2. Disable network and replay the same track; playback should continue from local storage.
 3. Disable network and play an uncached track; UI should report `offline not cached`.
-4. Click **dump cache** to upload cached MP3s from the browser to `.local/offline-cache/` on the server (`00042.mp3`, etc.) plus `manifest.json`.
+4. Click **show cache** to open a **CACHE** playlist (browser-stored tracks only). Use **offline** (`/offline`) when the server is unreachable.
+
+### Offline player
+
+When the server is down, open **`/offline`** (or use the **offline** link next to cache status). The service worker serves a minimal player that lists **only cached tracks** — play, next/prev, seek, and filter work from browser storage (IndexedDB + Cache API). Visit once while online so the shell is cached; track titles are saved when you play/cache while connected.
 
 ## Burning Ship visualizer
 
@@ -67,10 +71,19 @@ Pre-rendered **Burning Ship** fractal zoom plays in the **burning ship** viz mod
 
 ```bash
 make install-dev
-make render-burning-ship-lite        # recommended: 640×420, fast zoom, low CPU (~2 min render)
+make render-burning-ship-lite        # 2000 frames, 640×420, ~133s @ 15fps, 16 CPU workers
 make render-burning-ship-preview   # 15s preview
-make render-burning-ship           # 2min HQ (heavy render, gitignored)
+make render-burning-ship           # 2min HQ (heavy)
 ```
+
+Custom frame count (example: 1500 frames at 640×420):
+
+```bash
+.venv/bin/python scripts/render-burning-ship.py --lite --frames 1500 --fps 15 \
+  --output static/assets/burning-ship-lite.webm
+```
+
+`--frames` sets the exact count; length in seconds = `frames / fps` (1500 @ 15fps ≈ **100 seconds** of footage). Playback in the player is **1.3×** (slight lift on loud passages, capped ~1.34×).
 
 Requires **ffmpeg**. Edit zoom pacing in `scripts/burning-ship-path.json`. Full render is CPU-heavy (2880 frames @ 1440×480).
 

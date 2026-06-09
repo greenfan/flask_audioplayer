@@ -5,6 +5,7 @@
 (() => {
   const BUILTIN_VISUALIZERS = [
     { id: "burning-ship", label: "burning ship" },
+    { id: "rndmind", label: "RNDMind" },
     { id: "radial", label: "radial" },
     { id: "diamond-radial", label: "diamond" },
     { id: "fractal-zoom", label: "fractal" },

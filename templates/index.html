@@ -19,7 +19,8 @@
         <div id="meta" class="meta mono">—</div>
         <div class="cache-row">
           <div id="cache-status" class="meta mono">offline cache: unavailable</div>
-          <button type="button" id="cache-dump-btn" class="btn sm cache-dump-btn" title="Upload browser cache to server .local/offline-cache/">dump cache</button>
+          <a href="/offline" id="offline-link" class="btn sm cache-dump-btn" title="Play cached tracks when server is down">offline</a>
+          <button type="button" id="show-cache-btn" class="btn sm cache-dump-btn" title="Browse tracks saved in offline cache">show cache</button>
         </div>
       </div>
       <div class="playlist-bar">
@@ -58,7 +59,7 @@
           <option value="peak-meters">peaks</option>
         </select>
       </div>
-      <canvas id="viz" width="640" height="240"></canvas>
+      <canvas id="viz" width="640" height="280"></canvas>
     </section>
 
     <nav class="browse-nav" aria-label="Library views">
@@ -86,7 +87,10 @@
 
   <audio id="audio" preload="auto" playsinline webkit-playsinline crossorigin="anonymous"></audio>
   <script src="{{ url_for('static', filename='js/visualizers/registry.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/visualizers/electrified-wave-bar.js') }}"></script>
   <script src="{{ url_for('static', filename='js/visualizers/burning-ship.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/visualizers/rndmind-wave-bar.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/visualizers/rndmind.js') }}"></script>
   <script src="{{ url_for('static', filename='js/visualizers/fractal-zoom.js') }}"></script>
   <script src="{{ url_for('static', filename='js/cache-meta.js') }}"></script>
   <script>
@@ -94,7 +98,7 @@
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", async () => {
         try {
-          const reg = await navigator.serviceWorker.register("{{ url_for('static', filename='sw.js') }}");
+          const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
           await navigator.serviceWorker.ready;
           window.__offlineCaching.swReady = true;
           window.__offlineCaching.registration = reg;

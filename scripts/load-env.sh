@@ -3,18 +3,18 @@
 
 load_env() {
   local tier="${1:-${ENV:-production}}"
-  if [[ -f "$ROOT/.env" ]]; then
-    set -a
-    # shellcheck disable=SC1091
-    source "$ROOT/.env"
-    set +a
-  fi
   export ENV="${ENV:-$tier}"
   local example="$ROOT/config/${ENV}.env.example"
   if [[ -f "$example" ]]; then
     set -a
     # shellcheck disable=SC1091
     source "$example"
+    set +a
+  fi
+  if [[ -f "$ROOT/.env" ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    source "$ROOT/.env"
     set +a
   fi
 }

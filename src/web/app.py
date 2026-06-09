@@ -10,7 +10,13 @@ import os
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
 from src.web.offline_dump import list_dumps, save_manifest, save_track_dump
-from src.web.paths import STATIC_DIR, TEMPLATES_DIR
+from src.web.paths import (
+    DEFAULT_XSPF as DEFAULT_XSPF_PATH,
+    PRIMARY_XSPF,
+    SECONDARY_XSPF,
+    STATIC_DIR,
+    TEMPLATES_DIR,
+)
 from src.web.playlist import PlaylistIndex
 from src.web.saved_playlist import (
     add_track_id,
@@ -21,10 +27,27 @@ from src.web.saved_playlist import (
     validate_name,
 )
 
-DEFAULT_XSPF = "/home/red/Desktop/urang_cleaned.xspf"
+DEFAULT_XSPF = str(DEFAULT_XSPF_PATH)
+_PLACEHOLDER_XSPF = "/path/to/your/library.xspf"
 ENV = os.environ.get("ENV", "production").strip().lower()
 DEBUG = os.environ.get("DEBUG", "1" if ENV == "development" else "0") == "1"
-XSPF_PATH = os.environ.get("XSPF_PATH", DEFAULT_XSPF)
+
+
+def _resolve_xspf_path() -> str:
+    configured = os.environ.get("XSPF_PATH", DEFAULT_XSPF).strip()
+    if configured in ("", _PLACEHOLDER_XSPF):
+        configured = DEFAULT_XSPF
+    if os.path.isfile(configured):
+        return configured
+    if configured != DEFAULT_XSPF and os.path.isfile(DEFAULT_XSPF):
+        logging.warning(
+            "XSPF not found at %s — falling back to %s", configured, DEFAULT_XSPF
+        )
+        return DEFAULT_XSPF
+    return configured
+
+
+XSPF_PATH = _resolve_xspf_path()
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8888"))
 
@@ -49,14 +72,33 @@ playlist: PlaylistIndex | None = None
 def get_playlist() -> PlaylistIndex:
     global playlist
     if playlist is None:
-        logger.info("Loading playlist from %s", XSPF_PATH)
-        playlist = PlaylistIndex(XSPF_PATH)
+        primary = str(PRIMARY_XSPF)
+        secondary = str(SECONDARY_XSPF)
+        if os.environ.get("XSPF_PATH", "").strip() not in ("", _PLACEHOLDER_XSPF):
+            logger.info("Loading playlist from %s", XSPF_PATH)
+            playlist = PlaylistIndex(XSPF_PATH)
+        else:
+            logger.info("Loading merged playlists: %s + %s", primary, secondary)
+            playlist = PlaylistIndex.from_merged(primary, secondary)
     return playlist
 
 
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/offline")
+def offline_player():
+    return send_file(STATIC_DIR / "offline.html")
+
+
+@app.route("/sw.js")
+def service_worker():
+    resp = send_file(STATIC_DIR / "sw.js", mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.route("/api/stats")

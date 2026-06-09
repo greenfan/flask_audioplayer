@@ -8,7 +8,7 @@
   const titleEl = document.getElementById("title");
   const metaEl = document.getElementById("meta");
   const cacheStatusEl = document.getElementById("cache-status");
-  const cacheDumpBtn = document.getElementById("cache-dump-btn");
+  const showCacheBtn = document.getElementById("show-cache-btn");
   const elapsedEl = document.getElementById("elapsed");
   const durationEl = document.getElementById("duration");
   const listEl = document.getElementById("list");
@@ -49,6 +49,7 @@
   let currentTrackMeta = null;
   let cacheSeeded = false;
   let activeBlobUrl = null;
+  let cachedCatalog = [];
 
   const offlineMeta = window.OfflineCacheMeta || null;
   const hasSwController = () => offlineMeta?.hasActiveSw?.() || false;
@@ -73,7 +74,7 @@
 
   const tryLocalPlayback = async (trackId) => {
     if (!offlineMeta || trackId == null) return false;
-    const localUrl = await offlineMeta.getBlobUrl(trackId);
+    const localUrl = await offlineMeta.ensurePlayableUrl(trackId);
     if (!localUrl) return false;
     revokeActiveBlobUrl();
     activeBlobUrl = localUrl;
@@ -88,10 +89,23 @@
   };
 
   const resolvePlaybackSrc = async (trackId) => {
-    if (!navigator.onLine && offlineMeta) {
-      const localUrl = await offlineMeta.getBlobUrl(trackId);
-      if (localUrl) return { src: localUrl, local: true };
+    const offlineLibrary = isCachedPlaylistView();
+
+    if (offlineMeta) {
+      const preferLocal = offlineLibrary
+        || !navigator.onLine
+        || (await offlineMeta.isCached(trackId));
+      if (preferLocal) {
+        const localUrl = await offlineMeta.ensurePlayableUrl(trackId);
+        if (localUrl) return { src: localUrl, local: true };
+      }
+      if (offlineLibrary || !navigator.onLine) {
+        return null;
+      }
+    } else if (offlineLibrary || !navigator.onLine) {
+      return null;
     }
+
     return { src: `/api/stream/${trackId}`, local: false };
   };
 
@@ -113,8 +127,19 @@
     return d.innerHTML;
   };
 
+  const persistCacheTrackMeta = (trackId, t) => {
+    if (!offlineMeta?.attachTrackMeta || trackId == null || !t) return;
+    offlineMeta.attachTrackMeta(trackId, {
+      title: t.title || "",
+      creator: t.creator || "",
+      album: t.album || "",
+      genre: t.genre || "",
+    }).catch(() => {});
+  };
+
   const setNowPlaying = (t) => {
     currentTrackMeta = t;
+    if (t?.id != null) persistCacheTrackMeta(t.id, t);
     titleEl.textContent = t.title || "—";
     metaEl.textContent = [t.creator, t.album, t.genre].filter(Boolean).join(" · ") || t.path || "—";
     document.querySelectorAll(".browse-list li.track-row").forEach((li) => {
@@ -161,8 +186,35 @@
     keepAliveOsc = null;
   };
 
+  const isCachedPlaylistView = () => view === "cached";
+
+  const cachedPlaybackIds = () => {
+    const q = searchInput.value.trim().toLowerCase();
+    if (!q) return cachedCatalog.map((t) => t.id);
+    return cachedCatalog
+      .filter((t) => {
+        const hay = `${t.title} ${t.creator} ${t.album} ${t.genre} ${t.id}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .map((t) => t.id);
+  };
+
+  const playNextInList = async (ids) => {
+    if (currentId == null || !ids.length) return;
+    const idx = ids.indexOf(currentId);
+    if (idx >= 0 && idx < ids.length - 1) {
+      await loadTrack(ids[idx + 1]);
+      return;
+    }
+    playBtn.textContent = "▶";
+  };
+
   const playNextGlobal = async () => {
     if (currentId == null) return;
+    if (isCachedPlaylistView()) {
+      await playNextInList(cachedPlaybackIds());
+      return;
+    }
     let nextId = currentId + 1;
     while (nextId < playlistTotal) {
       const res = await fetch(`/api/track/${nextId}`);
@@ -178,23 +230,112 @@
     playBtn.textContent = "▶";
   };
 
-  const loadTrack = async (id, autoplay = true) => {
-    const res = await fetch(`/api/track/${id}`);
-    if (!res.ok) return;
-    const t = await res.json();
-    if (!t.exists) {
-      metaEl.textContent = "file missing on server";
+  const refreshCachedCatalog = async () => {
+    if (!offlineMeta?.listPlayableTracks) {
+      cachedCatalog = [];
       return;
     }
+    const playable = await offlineMeta.listPlayableTracks();
+    const items = [];
+    for (const row of playable) {
+      let title = row.title;
+      let creator = row.creator;
+      let album = row.album;
+      let genre = row.genre;
+      if (!title && navigator.onLine && view !== "cached") {
+        try {
+          const res = await fetch(`/api/track/${row.trackId}`);
+          if (res.ok) {
+            const t = await res.json();
+            title = t.title || title;
+            creator = t.creator || creator;
+            album = t.album || album;
+            genre = t.genre || genre;
+            persistCacheTrackMeta(row.trackId, t);
+          }
+        } catch (_) { /* offline */ }
+      }
+      items.push({
+        id: row.trackId,
+        title: title || `Track ${row.trackId}`,
+        creator: creator || "",
+        album: album || "",
+        genre: genre || "",
+        exists: true,
+      });
+    }
+    cachedCatalog = items;
+  };
+
+  const trackMetaFromCache = async (id) => {
+    const hit = cachedCatalog.find((c) => c.id === id);
+    const meta = await offlineMeta?.get(id).catch(() => null);
+    return {
+      id,
+      title: hit?.title || meta?.title || `Track ${id}`,
+      creator: hit?.creator || meta?.creator || "",
+      album: hit?.album || meta?.album || "",
+      genre: hit?.genre || meta?.genre || "",
+      exists: true,
+      path: "",
+    };
+  };
+
+  const loadTrack = async (id, autoplay = true) => {
+    let t = null;
+
+    if (isCachedPlaylistView()) {
+      t = await trackMetaFromCache(id);
+      if (!offlineMeta || !(await offlineMeta.isCached(id))) {
+        metaEl.textContent = "not in offline cache";
+        setCacheStatus("missing from cache");
+        return;
+      }
+    } else {
+      try {
+        const res = await fetch(`/api/track/${id}`);
+        if (res.ok) t = await res.json();
+      } catch (_) { /* offline */ }
+
+      if (!t && offlineMeta) {
+        t = await trackMetaFromCache(id);
+      }
+
+      if (!t) return;
+      if (!t.exists && !(await offlineMeta?.isCached?.(id))) {
+        metaEl.textContent = "file missing on server";
+        return;
+      }
+    }
+
     currentId = id;
     setNowPlaying(t);
     updatePlaylistButtons();
 
     revokeActiveBlobUrl();
     const playback = await resolvePlaybackSrc(id);
+    if (!playback?.src) {
+      metaEl.textContent = `${[t.creator, t.album, t.genre].filter(Boolean).join(" · ") || t.title} · cache unreadable`;
+      setCacheStatus("offline playback failed");
+      playBtn.textContent = "▶";
+      return;
+    }
+
+    if (playback.local) {
+      audio.removeAttribute("crossorigin");
+    } else {
+      audio.setAttribute("crossorigin", "anonymous");
+    }
+
     audio.src = playback.src;
     if (playback.local) activeBlobUrl = playback.src;
-    seedTrackOfflineCache(id);
+
+    if (isCachedPlaylistView()) {
+      setCacheStatus("available (local)");
+    } else {
+      seedTrackOfflineCache(id);
+    }
+
     if (autoplay) {
       try { await audio.play(); } catch (_) { /* gesture */ }
     }
@@ -203,6 +344,12 @@
 
   const seedTrackOfflineCache = async (trackId) => {
     if (!supportsOfflineCache() || trackId == null) return;
+    if (isCachedPlaylistView()) return;
+    if (!navigator.onLine) {
+      const alreadyCached = await offlineMeta.isCached(trackId);
+      if (alreadyCached && trackId === currentId) setCacheStatus("available (local)");
+      return;
+    }
     try {
       const alreadyCached = await offlineMeta.isCached(trackId);
       if (alreadyCached) {
@@ -212,6 +359,7 @@
         if (trackId === currentId) {
           setCacheStatus(storage === "idb" ? "available (temp)" : "available");
         }
+        if (isCachedPlaylistView()) refreshCachedCatalog().then(() => loadBrowse());
         return;
       }
 
@@ -220,10 +368,14 @@
 
       const result = await offlineMeta.prefetchTrack(trackId);
       await offlineMeta.markCached(trackId, result.size, result.storage);
+      if (currentTrackMeta && trackId === currentId) {
+        persistCacheTrackMeta(trackId, currentTrackMeta);
+      }
 
       if (trackId === currentId) {
         setCacheStatus(result.storage === "idb" ? "available (temp)" : "available");
       }
+      if (isCachedPlaylistView()) refreshCachedCatalog().then(() => loadBrowse());
     } catch (err) {
       const reason = err instanceof Error ? err.message : "prefetch failed";
       await offlineMeta.markFailed(trackId, reason);
@@ -255,6 +407,17 @@
     navTabs.forEach((tab) => tab.classList.toggle("active", tab.dataset.view === v));
     updateCrumb();
     loadBrowse();
+  };
+
+  const showCachedPlaylist = async () => {
+    if (!supportsOfflineCache()) {
+      setCacheStatus("cache unavailable");
+      return;
+    }
+    pageInfo.textContent = "loading cache…";
+    await refreshCachedCatalog();
+    statsEl.textContent = `${cachedCatalog.length} cached (offline library)`;
+    setView("cached");
   };
 
   const renderGroups = (items, label) => {
@@ -541,6 +704,55 @@
   const loadBrowse = async () => {
     const q = searchInput.value.trim();
 
+    try {
+      await loadBrowseInner(q);
+    } catch (_) {
+      if (view === "cached") {
+        if (!cachedCatalog.length) await refreshCachedCatalog();
+        if (cachedCatalog.length) {
+          await loadBrowseInner(q);
+          return;
+        }
+      }
+      showServerUnreachable();
+    }
+  };
+
+  const loadBrowseInner = async (q) => {
+    if (view === "cached") {
+      if (!supportsOfflineCache()) {
+        pageInfo.textContent = "offline cache unavailable";
+        listEl.innerHTML = "";
+        return;
+      }
+      if (!cachedCatalog.length) {
+        pageInfo.textContent = "loading cache…";
+        await refreshCachedCatalog();
+      }
+      let filtered = cachedCatalog;
+      if (q) {
+        const ql = q.toLowerCase();
+        filtered = cachedCatalog.filter((t) => {
+          const hay = `${t.title} ${t.creator} ${t.album} ${t.genre} ${t.id}`.toLowerCase();
+          return hay.includes(ql);
+        });
+      }
+      listTotal = filtered.length;
+      if (!listTotal) {
+        listEl.innerHTML = '<li class="empty-msg" style="padding:16px;text-align:center">no cached tracks yet — play songs online first</li>';
+        pageInfo.textContent = q ? "CACHE · search · 0" : "CACHE · 0 tracks";
+        pagePrev.disabled = pageNext.disabled = true;
+        return;
+      }
+      const chunk = filtered.slice(listOffset, listOffset + pageSize);
+      const label = q
+        ? `CACHE · search · ${listTotal} · ${listOffset + 1}–${listOffset + chunk.length}`
+        : `CACHE · ${listOffset + 1}–${listOffset + chunk.length} / ${listTotal}`;
+      statsEl.textContent = `${cachedCatalog.length} cached (offline library)`;
+      renderTracks(chunk, label);
+      return;
+    }
+
     if (view === "default") {
       const params = new URLSearchParams({
         offset: String(listOffset),
@@ -585,22 +797,43 @@
 
     const endpoint = view === "artists" ? "/api/browse/artists" : "/api/browse/genres";
     const res = await fetch(endpoint);
+    if (!res.ok) throw new Error("browse failed");
     const data = await res.json();
     renderGroups(data.items, view === "artists" ? "artists" : "genres");
   };
 
+  const showServerUnreachable = () => {
+    statsEl.textContent = "server unreachable";
+    pageInfo.textContent = "offline — use cached library";
+    listEl.innerHTML = `<li class="empty-msg" style="padding:16px;text-align:center"><a href="/offline" style="color:var(--accent)">open offline player</a> · cached tracks only</li>`;
+    pagePrev.disabled = pageNext.disabled = true;
+  };
+
   const fetchStats = async () => {
-    const res = await fetch("/api/stats");
-    const s = await res.json();
-    playlistTotal = s.total;
-    statsEl.textContent = `${s.existing}/${s.total} tracks`;
+    try {
+      const res = await fetch("/api/stats");
+      if (!res.ok) throw new Error("stats failed");
+      const s = await res.json();
+      playlistTotal = s.total;
+      statsEl.textContent = `${s.existing}/${s.total} tracks`;
+    } catch (_) {
+      showServerUnreachable();
+    }
   };
 
   playBtn.addEventListener("click", async () => {
+    if (!audio.src && currentId != null && isCachedPlaylistView()) {
+      await loadTrack(currentId);
+      return;
+    }
     if (!audio.src) return;
     if (audio.paused) {
       userPaused = false;
-      audio.play();
+      try {
+        await audio.play();
+      } catch (_) {
+        if (currentId != null) await tryLocalPlayback(currentId);
+      }
     } else {
       userPaused = true;
       audio.pause();
@@ -629,6 +862,20 @@
 
   prevBtn.addEventListener("click", async () => {
     if (currentId == null) return;
+    if (isCachedPlaylistView()) {
+      const ids = cachedPlaybackIds();
+      const idx = ids.indexOf(currentId);
+      if (audio.currentTime > 3) {
+        audio.currentTime = 0;
+        return;
+      }
+      if (idx > 0) {
+        await loadTrack(ids[idx - 1]);
+        return;
+      }
+      if (ids.length) await loadTrack(ids[ids.length - 1]);
+      return;
+    }
     loadTrack(Math.max(0, currentId - 1));
   });
 
@@ -730,14 +977,17 @@
     if (window.VizRegistry) VizRegistry.populateSelect(vizModeSelect);
     vizModeSelect.value = webVizStyle;
     vizModeSelect.addEventListener("change", () => {
+      if (webVizStyle === "burning-ship") window.BurningShipViz?.onDeactivate?.();
+      if (webVizStyle === "rndmind") window.RndMindViz?.onDeactivate?.();
       webVizStyle = vizModeSelect.value;
       sessionStorage.setItem("vizMode", webVizStyle);
+      applyAnalyserTuning();
     });
   }
 
   let audioCtx, analyser, source, vizAnim;
   const vizCtx = vizCanvas.getContext("2d");
-  const VIZ_HEIGHT = 240;
+  const VIZ_HEIGHT = 280;
   let vizLogicalW = 640;
   let vizLogicalH = VIZ_HEIGHT;
 
@@ -758,6 +1008,18 @@
   window.addEventListener("resize", resizeViz);
   resizeViz();
 
+  const applyAnalyserTuning = () => {
+    if (!analyser) return;
+    const reactive = webVizStyle === "burning-ship"
+      || webVizStyle === "rndmind"
+      || webVizStyle === "fractal-zoom";
+    if (webVizStyle === "rndmind") {
+      analyser.smoothingTimeConstant = 0.22;
+    } else {
+      analyser.smoothingTimeConstant = reactive ? 0.36 : 0.78;
+    }
+  };
+
   const initAudioGraph = () => {
     if (audioCtx) return;
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -767,6 +1029,7 @@
     source = audioCtx.createMediaElementSource(audio);
     source.connect(analyser);
     analyser.connect(audioCtx.destination);
+    applyAnalyserTuning();
   };
 
   // --- Visualizer: palette & color helpers ---
@@ -1111,6 +1374,8 @@
     } else if (webVizStyle === "burning-ship" && window.BurningShipViz) {
       window.BurningShipViz.setAudio?.(audio);
       window.BurningShipViz.draw(vizCtx, analyser, w, h);
+    } else if (webVizStyle === "rndmind" && window.RndMindViz) {
+      window.RndMindViz.draw(vizCtx, analyser, w, h);
     } else if (webVizStyle === "fractal-zoom" && window.FractalZoomViz) {
       window.FractalZoomViz.draw(vizCtx, analyser, w, h);
     } else {
@@ -1146,42 +1411,19 @@
       if (data.type === "offline-cache-saved" || data.type === "offline-cache-hit") {
         await offlineMeta?.markCached(currentId, null, "sw");
         setCacheStatus("available");
+        if (isCachedPlaylistView()) refreshCachedCatalog().then(() => loadBrowse());
       } else if (data.type === "offline-cache-miss") {
         setCacheStatus(navigator.onLine ? "not cached" : "offline not cached");
       }
     });
     navigator.serviceWorker.ready.then(() => {
-      if (currentId != null) seedTrackOfflineCache(currentId);
+      if (currentId != null && !isCachedPlaylistView()) seedTrackOfflineCache(currentId);
     }).catch(() => {});
   }
 
-  if (cacheDumpBtn) {
-    cacheDumpBtn.addEventListener("click", async () => {
-      if (!offlineMeta?.dumpAllToServer) {
-        setCacheStatus("dump unavailable");
-        return;
-      }
-      cacheDumpBtn.disabled = true;
-      const prevLabel = cacheDumpBtn.textContent;
-      try {
-        const result = await offlineMeta.dumpAllToServer((progress) => {
-          if (progress.phase === "track") {
-            setCacheStatus(`dump ${progress.index}/${progress.total} → .local`);
-          } else {
-            setCacheStatus("dump writing manifest…");
-          }
-        });
-        if (!result.trackIds.length) {
-          setCacheStatus("dump: nothing cached");
-        } else {
-          setCacheStatus(`dumped ${result.uploaded}/${result.trackIds.length} → .local`);
-        }
-      } catch (err) {
-        setCacheStatus(`dump failed (${err instanceof Error ? err.message : "error"})`);
-      } finally {
-        cacheDumpBtn.disabled = false;
-        cacheDumpBtn.textContent = prevLabel;
-      }
+  if (showCacheBtn) {
+    showCacheBtn.addEventListener("click", () => {
+      showCachedPlaylist();
     });
   }
 

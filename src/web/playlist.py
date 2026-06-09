@@ -7,6 +7,7 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Iterator
+from urllib.parse import unquote, urlparse
 
 XSPF_NS = "http://xspf.org/ns/0/"
 TRACK_TAG = f"{{{XSPF_NS}}}track"
@@ -52,20 +53,32 @@ def _text(parent: ET.Element | None, tag: str) -> str:
 
 
 def _normalize_path(raw: str) -> str:
+    """Resolve XSPF locations: plain paths (urang) or file:// with % encoding (rockyou)."""
     path = raw.strip()
     if path.startswith("file://"):
-        path = path[7:]
-    return os.path.realpath(os.path.abspath(path))
+        path = unquote(urlparse(path).path)
+    elif "%" in path:
+        path = unquote(path)
+    path = os.path.abspath(path)
+    try:
+        return os.path.realpath(path)
+    except OSError:
+        return path
 
 
 def _genre_from_path(path: str) -> str:
     """Top-level library folder after known archive roots (no ID3 scan)."""
-    parts = path.replace("\\", "/").split("/")
+    parts = [unquote(p) for p in path.replace("\\", "/").split("/") if p]
     for i, seg in enumerate(parts):
         if seg == "Untitled_Major_music_Archive" and i + 1 < len(parts):
             return parts[i + 1]
     for i, seg in enumerate(parts):
         if seg == "Music Folder" and i + 1 < len(parts):
+            return parts[i + 1]
+    for i, seg in enumerate(parts):
+        if seg in ("All Ebooks", "All%20Ebooks") and i + 2 < len(parts):
+            return parts[i + 2]
+        if seg == "pdx" and i + 1 < len(parts):
             return parts[i + 1]
     if len(parts) >= 2:
         return parts[-2]
@@ -135,12 +148,69 @@ def load_playlist(xspf_path: str) -> tuple[list[Track], set[str]]:
     return tracks, allowed
 
 
+def load_merged_playlists(
+    primary_path: str,
+    secondary_path: str,
+) -> tuple[list[Track], set[str], set[str], set[str]]:
+    """Load primary library first; append secondary tracks (skip duplicate paths)."""
+    tracks: list[Track] = []
+    allowed: set[str] = set()
+    seen_paths: set[str] = set()
+    primary_genres: set[str] = set()
+    primary_artists: set[str] = set()
+
+    def ingest(path: str, *, is_primary: bool) -> None:
+        if not os.path.isfile(path):
+            return
+        batch, batch_allowed = load_playlist(path)
+        allowed.update(batch_allowed)
+        for t in batch:
+            if t.path in seen_paths:
+                continue
+            seen_paths.add(t.path)
+            new_id = len(tracks)
+            tracks.append(
+                Track(
+                    id=new_id,
+                    path=t.path,
+                    title=t.title,
+                    creator=t.creator,
+                    album=t.album,
+                    genre=t.genre,
+                    duration_ms=t.duration_ms,
+                )
+            )
+            if is_primary:
+                primary_genres.add(t.genre)
+                primary_artists.add(t.creator)
+
+    ingest(primary_path, is_primary=True)
+    ingest(secondary_path, is_primary=False)
+    return tracks, allowed, primary_genres, primary_artists
+
+
 class PlaylistIndex:
     """In-memory index with search and whitelist lookup."""
 
-    def __init__(self, xspf_path: str):
+    def __init__(
+        self,
+        xspf_path: str,
+        *,
+        tracks: list[Track] | None = None,
+        allowed_paths: set[str] | None = None,
+        primary_genres: set[str] | None = None,
+        primary_artists: set[str] | None = None,
+    ):
         self.xspf_path = xspf_path
-        self.tracks, self.allowed_paths = load_playlist(xspf_path)
+        if tracks is not None and allowed_paths is not None:
+            self.tracks = tracks
+            self.allowed_paths = allowed_paths
+            self.primary_genres = primary_genres or set()
+            self.primary_artists = primary_artists or set()
+        else:
+            self.tracks, self.allowed_paths = load_playlist(xspf_path)
+            self.primary_genres = set()
+            self.primary_artists = set()
         self.by_genre: dict[str, list[int]] = {}
         self.by_artist: dict[str, list[int]] = {}
         self._search_blob: list[str] = []
@@ -151,6 +221,20 @@ class PlaylistIndex:
                 (t.title, t.creator, t.album, t.genre, t.path, os.path.basename(t.path))
             ).lower()
             self._search_blob.append(blob)
+
+    @classmethod
+    def from_merged(cls, primary_path: str, secondary_path: str) -> PlaylistIndex:
+        tracks, allowed, p_genres, p_artists = load_merged_playlists(
+            primary_path, secondary_path
+        )
+        label = f"{primary_path} + {secondary_path}"
+        return cls(
+            label,
+            tracks=tracks,
+            allowed_paths=allowed,
+            primary_genres=p_genres,
+            primary_artists=p_artists,
+        )
 
     def __len__(self) -> int:
         return len(self.tracks)
@@ -187,19 +271,27 @@ class PlaylistIndex:
         end = min(offset + limit, len(self.tracks))
         return [self.tracks[i].to_dict() for i in range(offset, end)]
 
-    def browse_groups(self, index: dict[str, list[int]]) -> list[dict]:
+    def browse_groups(
+        self, index: dict[str, list[int]], primary_names: set[str] | None = None
+    ) -> list[dict]:
+        primary = primary_names or set()
         groups = [
             {"name": name, "count": len(ids)}
             for name, ids in index.items()
         ]
-        groups.sort(key=lambda g: (-g["count"], g["name"].lower()))
+
+        def sort_key(g: dict) -> tuple:
+            tier = 0 if g["name"] in primary else 1
+            return (tier, -g["count"], g["name"].lower())
+
+        groups.sort(key=sort_key)
         return groups
 
     def browse_genres(self) -> list[dict]:
-        return self.browse_groups(self.by_genre)
+        return self.browse_groups(self.by_genre, self.primary_genres)
 
     def browse_artists(self) -> list[dict]:
-        return self.browse_groups(self.by_artist)
+        return self.browse_groups(self.by_artist, self.primary_artists)
 
     def tracks_for_ids(
         self, ids: list[int], offset: int = 0, limit: int = 100

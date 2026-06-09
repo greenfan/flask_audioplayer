@@ -1,8 +1,7 @@
 [
-  { "t": 0,   "cx": -1.75, "cy": -0.02, "log_zoom": 0.0,  "ease": "cruise" },
-  { "t": 25,  "cx": -1.76, "cy": -0.015, "log_zoom": 1.8,  "ease": "fast" },
-  { "t": 55,  "cx": -1.761, "cy": -0.012, "log_zoom": 3.2, "ease": "slow" },
-  { "t": 80,  "cx": -1.7612, "cy": -0.0115, "log_zoom": 4.6, "ease": "fast" },
-  { "t": 105, "cx": -1.76125, "cy": -0.0113, "log_zoom": 5.4, "ease": "slow" },
-  { "t": 120, "cx": -1.75, "cy": -0.02, "log_zoom": 0.0, "ease": "cruise" }
+  { "t": 0,   "cx": -1.786667, "cy": -0.000741, "log_zoom": 0.0,  "bias_x": 0.14, "bias_y": 0.22, "ease": "cruise" },
+  { "t": 30,  "cx": -1.758000, "cy": -0.022000, "log_zoom": 0.0,  "bias_x": 0.13, "bias_y": 0.20, "ease": "cruise" },
+  { "t": 60,  "cx": -1.721436, "cy": -0.065972, "log_zoom": 0.0,  "bias_x": 0.12, "bias_y": 0.18, "ease": "cruise" },
+  { "t": 90,  "cx": -1.718396, "cy": -0.053814, "log_zoom": 0.0,  "bias_x": 0.11, "bias_y": 0.17, "ease": "cruise" },
+  { "t": 120, "cx": -1.719674, "cy": -0.051179, "log_zoom": 17.5, "bias_x": 0.08, "bias_y": 0.11, "ease": "cruise" }
 ]
